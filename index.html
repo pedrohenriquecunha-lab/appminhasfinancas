@@ -2595,21 +2595,267 @@
     // Hidrata imediatamente o cache persistente ao abrir o app (instantâneo mesmo offline)
     loadB3QuoteCacheFromStorage();
 
-    function getSavedBrapiToken() {
+    const BRAPI_TOKEN_STORAGE_KEY = 'financas_brapi_token';
+    const BRAPI_PROFILES_STORAGE_KEY = 'financas_brapi_profiles_v1';
+    const BRAPI_ACTIVE_USER_KEY = 'financas_brapi_active_user_v1';
+    const BRAPI_VAULT_DB_NAME = 'financas_app_vault_db';
+    const BRAPI_VAULT_STORE = 'settings';
+
+    function openBrapiVaultDB() {
+      return new Promise((resolve) => {
+        try {
+          if (typeof indexedDB === 'undefined') { resolve(null); return; }
+          const req = indexedDB.open(BRAPI_VAULT_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(BRAPI_VAULT_STORE)) {
+              db.createObjectStore(BRAPI_VAULT_STORE);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (e) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function writeBrapiVaultIDB(key, value) {
       try {
-        return (localStorage.getItem('financas_brapi_token') || '').trim();
+        const db = await openBrapiVaultDB();
+        if (!db) return;
+        const tx = db.transaction(BRAPI_VAULT_STORE, 'readwrite');
+        const store = tx.objectStore(BRAPI_VAULT_STORE);
+        if (value === null || value === undefined || value === '') store.delete(key);
+        else store.put(value, key);
+      } catch (e) {}
+    }
+
+    async function readBrapiVaultIDB(key) {
+      try {
+        const db = await openBrapiVaultDB();
+        if (!db) return null;
+        return await new Promise((resolve) => {
+          const tx = db.transaction(BRAPI_VAULT_STORE, 'readonly');
+          const req = tx.objectStore(BRAPI_VAULT_STORE).get(key);
+          req.onsuccess = () => resolve(req.result ?? null);
+          req.onerror = () => resolve(null);
+        });
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function readBrapiCookie(name) {
+      try {
+        const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/[.$?*|{}()[\]\\/+^]/g, '\\$&') + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : '';
       } catch (e) {
         return '';
       }
     }
 
-    function saveBrapiToken(token) {
+    function writeBrapiCookie(name, value) {
       try {
-        const clean = String(token || '').trim();
-        if (clean) localStorage.setItem('financas_brapi_token', clean);
-        else localStorage.removeItem('financas_brapi_token');
+        if (typeof location !== 'undefined' && location.protocol === 'file:') return;
+        if (value) {
+          document.cookie = `${name}=${encodeURIComponent(value)}; max-age=31536000; path=/; SameSite=Lax`;
+        } else {
+          document.cookie = `${name}=; max-age=0; path=/; SameSite=Lax`;
+        }
       } catch (e) {}
     }
+
+    function notifyBrapiTokenChanged() {
+      try {
+        window.dispatchEvent(new Event('financas-brapi-token-changed'));
+      } catch (e) {}
+    }
+
+    function maskApiToken(token) {
+      const clean = String(token || '').trim();
+      if (clean.length <= 8) return clean ? '••••••••' : '';
+      return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+    }
+
+    function getSavedBrapiToken() {
+      try {
+        const ls = (localStorage.getItem(BRAPI_TOKEN_STORAGE_KEY) || '').trim();
+        if (ls) return ls;
+        const ck = readBrapiCookie(BRAPI_TOKEN_STORAGE_KEY).trim();
+        if (ck) {
+          try { localStorage.setItem(BRAPI_TOKEN_STORAGE_KEY, ck); } catch (e) {}
+          return ck;
+        }
+        return '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function getSavedBrapiActiveUser() {
+      try {
+        return (localStorage.getItem(BRAPI_ACTIVE_USER_KEY) || '').trim();
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function getSavedBrapiProfiles() {
+      try {
+        const raw = localStorage.getItem(BRAPI_PROFILES_STORAGE_KEY);
+        if (!raw) {
+          const single = getSavedBrapiToken();
+          if (single) {
+            return [{ id: 'usr-default', userName: getSavedBrapiActiveUser() || 'Pedro', token: single, updatedAt: Date.now() }];
+          }
+          return [];
+        }
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((p) => p && typeof p.token === 'string' && p.token.trim());
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveBrapiProfiles(profiles) {
+      const cleanList = Array.isArray(profiles)
+        ? profiles
+            .filter((p) => p && typeof p.token === 'string' && p.token.trim())
+            .map((p) => ({
+              id: p.id || `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              userName: String(p.userName || 'Usuário').trim() || 'Usuário',
+              token: String(p.token).trim(),
+              updatedAt: Number(p.updatedAt) || Date.now()
+            }))
+        : [];
+      try {
+        localStorage.setItem(BRAPI_PROFILES_STORAGE_KEY, JSON.stringify(cleanList));
+      } catch (e) {}
+      writeBrapiVaultIDB(BRAPI_PROFILES_STORAGE_KEY, cleanList);
+      return cleanList;
+    }
+
+    function saveBrapiToken(token, activeUserName = null) {
+      try {
+        const clean = String(token || '').trim();
+        if (clean) {
+          localStorage.setItem(BRAPI_TOKEN_STORAGE_KEY, clean);
+          writeBrapiCookie(BRAPI_TOKEN_STORAGE_KEY, clean);
+          writeBrapiVaultIDB(BRAPI_TOKEN_STORAGE_KEY, clean);
+        } else {
+          localStorage.removeItem(BRAPI_TOKEN_STORAGE_KEY);
+          writeBrapiCookie(BRAPI_TOKEN_STORAGE_KEY, '');
+          writeBrapiVaultIDB(BRAPI_TOKEN_STORAGE_KEY, null);
+        }
+        if (activeUserName !== null) {
+          const cleanUser = String(activeUserName || '').trim();
+          if (cleanUser) {
+            localStorage.setItem(BRAPI_ACTIVE_USER_KEY, cleanUser);
+            writeBrapiVaultIDB(BRAPI_ACTIVE_USER_KEY, cleanUser);
+          } else {
+            localStorage.removeItem(BRAPI_ACTIVE_USER_KEY);
+            writeBrapiVaultIDB(BRAPI_ACTIVE_USER_KEY, null);
+          }
+        }
+      } catch (e) {}
+      notifyBrapiTokenChanged();
+    }
+
+    function upsertBrapiUserProfile(userName, token) {
+      const cleanToken = String(token || '').trim();
+      const cleanName = String(userName || '').trim() || 'Pedro';
+      if (!cleanToken) {
+        saveBrapiToken('', '');
+        return getSavedBrapiProfiles();
+      }
+      const existing = getSavedBrapiProfiles();
+      const normName = cleanName.toLowerCase();
+      const idx = existing.findIndex(
+        (p) => p.userName.toLowerCase() === normName || p.token === cleanToken
+      );
+      let next;
+      if (idx >= 0) {
+        next = existing.map((p, i) =>
+          i === idx ? { ...p, userName: cleanName, token: cleanToken, updatedAt: Date.now() } : p
+        );
+      } else {
+        next = [
+          { id: `usr-${Date.now()}`, userName: cleanName, token: cleanToken, updatedAt: Date.now() },
+          ...existing
+        ];
+      }
+      const saved = saveBrapiProfiles(next);
+      saveBrapiToken(cleanToken, cleanName);
+      return saved;
+    }
+
+    function deleteBrapiUserProfile(profileId) {
+      const existing = getSavedBrapiProfiles();
+      const target = existing.find((p) => p.id === profileId);
+      const next = saveBrapiProfiles(existing.filter((p) => p.id !== profileId));
+      const activeTok = getSavedBrapiToken();
+      if (target && target.token === activeTok) {
+        if (next.length > 0) {
+          saveBrapiToken(next[0].token, next[0].userName);
+        } else {
+          saveBrapiToken('', '');
+        }
+      } else {
+        notifyBrapiTokenChanged();
+      }
+      return next;
+    }
+
+    // Recupera automaticamente token/perfis do cofre IndexedDB caso o localStorage tenha sido limpo numa atualização
+    (async function hydrateBrapiVaultFromIDB() {
+      try {
+        let changed = false;
+        const lsToken = (localStorage.getItem(BRAPI_TOKEN_STORAGE_KEY) || '').trim();
+        const lsProfilesRaw = localStorage.getItem(BRAPI_PROFILES_STORAGE_KEY);
+        const lsUser = (localStorage.getItem(BRAPI_ACTIVE_USER_KEY) || '').trim();
+
+        if (!lsToken) {
+          const idbToken = await readBrapiVaultIDB(BRAPI_TOKEN_STORAGE_KEY);
+          if (typeof idbToken === 'string' && idbToken.trim()) {
+            localStorage.setItem(BRAPI_TOKEN_STORAGE_KEY, idbToken.trim());
+            writeBrapiCookie(BRAPI_TOKEN_STORAGE_KEY, idbToken.trim());
+            changed = true;
+          }
+        } else {
+          // Garante espelho atualizado no IndexedDB
+          writeBrapiVaultIDB(BRAPI_TOKEN_STORAGE_KEY, lsToken);
+        }
+
+        if (!lsProfilesRaw) {
+          const idbProfiles = await readBrapiVaultIDB(BRAPI_PROFILES_STORAGE_KEY);
+          if (Array.isArray(idbProfiles) && idbProfiles.length > 0) {
+            localStorage.setItem(BRAPI_PROFILES_STORAGE_KEY, JSON.stringify(idbProfiles));
+            if (!localStorage.getItem(BRAPI_TOKEN_STORAGE_KEY) && idbProfiles[0]?.token) {
+              localStorage.setItem(BRAPI_TOKEN_STORAGE_KEY, idbProfiles[0].token);
+              localStorage.setItem(BRAPI_ACTIVE_USER_KEY, idbProfiles[0].userName || 'Pedro');
+            }
+            changed = true;
+          }
+        } else {
+          try {
+            const parsed = JSON.parse(lsProfilesRaw);
+            if (Array.isArray(parsed)) writeBrapiVaultIDB(BRAPI_PROFILES_STORAGE_KEY, parsed);
+          } catch (e) {}
+        }
+
+        if (!lsUser) {
+          const idbUser = await readBrapiVaultIDB(BRAPI_ACTIVE_USER_KEY);
+          if (typeof idbUser === 'string' && idbUser.trim()) {
+            localStorage.setItem(BRAPI_ACTIVE_USER_KEY, idbUser.trim());
+            changed = true;
+          }
+        }
+
+        if (changed) notifyBrapiTokenChanged();
+      } catch (e) {}
+    })();
 
     async function fetchWithTimeout(url, timeoutMs = 4500, externalSignal = null) {
       const controller = new AbortController();
@@ -2698,14 +2944,53 @@
       if (!price) return null;
 
       let dividendYield = null;
+      let dyConfirmed = false;
       if (typeof dataObj.dividendYield === 'number' && Number.isFinite(dataObj.dividendYield)) {
         dividendYield = normalizePercentValue(dataObj.dividendYield, false);
+        dyConfirmed = true;
       } else if (typeof item.dividendYield === 'number' && Number.isFinite(item.dividendYield)) {
         dividendYield = normalizePercentValue(item.dividendYield, false);
+        dyConfirmed = true;
       } else if (typeof sum.dividendYield === 'number' && Number.isFinite(sum.dividendYield)) {
         dividendYield = normalizePercentValue(sum.dividendYield, true);
+        dyConfirmed = true;
       } else if (typeof sum.trailingAnnualDividendYield === 'number' && Number.isFinite(sum.trailingAnnualDividendYield)) {
         dividendYield = normalizePercentValue(sum.trailingAnnualDividendYield, true);
+        dyConfirmed = true;
+      } else if (typeof sum.trailingAnnualDividendRate === 'number' && Number.isFinite(sum.trailingAnnualDividendRate) && sum.trailingAnnualDividendRate > 0) {
+        dividendYield = Number(((sum.trailingAnnualDividendRate / price) * 100).toFixed(2));
+        dyConfirmed = true;
+      } else if (typeof sum.dividendRate === 'number' && Number.isFinite(sum.dividendRate) && sum.dividendRate > 0) {
+        dividendYield = Number(((sum.dividendRate / price) * 100).toFixed(2));
+        dyConfirmed = true;
+      }
+
+      // Fallback direto na própria resposta da Brapi (?dividends=true): soma cashDividends dos últimos 12 meses
+      if (dividendYield === null) {
+        const cashList = dataObj.dividendsData?.cashDividends || item.dividendsData?.cashDividends;
+        if (Array.isArray(cashList) && cashList.length > 0) {
+          const nowMs = Date.now();
+          const oneYearAgoMs = nowMs - 366 * 86400 * 1000;
+          const sum12m = cashList.reduce((acc, ev) => {
+            const rate = Number(ev?.rate ?? ev?.value ?? 0);
+            if (!Number.isFinite(rate) || rate <= 0) return acc;
+            const rawDt = ev?.paymentDate || ev?.lastDatePrior || ev?.approvedOn;
+            if (!rawDt) return acc;
+            const t = new Date(rawDt).getTime();
+            if (!Number.isFinite(t)) return acc;
+            if (t >= oneYearAgoMs && t <= nowMs + 7 * 86400 * 1000) {
+              return acc + rate;
+            }
+            return acc;
+          }, 0);
+          if (sum12m > 0) {
+            const calcDy = Number(((sum12m / price) * 100).toFixed(2));
+            if (calcDy > 0 && calcDy <= 100) {
+              dividendYield = calcDy;
+              dyConfirmed = true;
+            }
+          }
+        }
       }
 
       let roe = null;
@@ -2715,6 +3000,15 @@
         roe = normalizePercentValue(item.returnOnEquity, true);
       } else if (typeof fin.returnOnEquity === 'number' && Number.isFinite(fin.returnOnEquity)) {
         roe = normalizePercentValue(fin.returnOnEquity, true);
+      }
+
+      let pvp = null;
+      if (typeof dataObj.priceToBook === 'number' && Number.isFinite(dataObj.priceToBook) && dataObj.priceToBook > 0) {
+        pvp = Number(dataObj.priceToBook.toFixed(2));
+      } else if (typeof item.priceToBook === 'number' && Number.isFinite(item.priceToBook) && item.priceToBook > 0) {
+        pvp = Number(item.priceToBook.toFixed(2));
+      } else if (typeof stats.priceToBook === 'number' && Number.isFinite(stats.priceToBook) && stats.priceToBook > 0) {
+        pvp = Number(stats.priceToBook.toFixed(2));
       }
 
       let marketCap = null;
@@ -2745,7 +3039,9 @@
       return {
         price: Number(price),
         dividendYield,
+        dyConfirmed,
         roe,
+        pvp,
         marketCap,
         cagr,
         netDebt,
@@ -2762,24 +3058,23 @@
       }
 
       const tokenQs = token ? `token=${encodeURIComponent(token)}` : '';
+      const base = `https://brapi.dev/api/quote/${encodeURIComponent(clean)}`;
       const endpoints = [];
       if (includeFundamental) {
-        endpoints.push(
-          `https://brapi.dev/api/quote/${encodeURIComponent(clean)}?${tokenQs ? `${tokenQs}&` : ''}fundamental=true`
-        );
+        endpoints.push(`${base}?${tokenQs ? `${tokenQs}&` : ''}fundamental=true&dividends=true`);
+        endpoints.push(`${base}?${tokenQs ? `${tokenQs}&` : ''}fundamental=true`);
       }
-      endpoints.push(
-        `https://brapi.dev/api/quote/${encodeURIComponent(clean)}${tokenQs ? `?${tokenQs}` : ''}`
-      );
+      endpoints.push(`${base}?${tokenQs ? `${tokenQs}&` : ''}dividends=true`);
+      endpoints.push(`${base}${tokenQs ? `?${tokenQs}` : ''}`);
 
       for (const endpoint of endpoints) {
         try {
-          const res = await fetchWithTimeout(endpoint, 3200);
+          const res = await fetchWithTimeout(endpoint, 3600);
           if (res.status === 401) {
             return null;
           }
           if (res.status === 403 || res.status === 400) {
-            // Plano gratuito pode restringir fundamental=true, tenta endpoint básico
+            // Plano gratuito pode restringir fundamental=true ou dividends=true; tenta próximo endpoint mais simples
             continue;
           }
           if (!res.ok) continue;
@@ -3093,6 +3388,7 @@
           source: 'fundamentus',
           price,
           dividendYield,
+          dyConfirmed: dividendYield !== null,
           roe,
           marketCap,
           cagr,
@@ -3142,33 +3438,61 @@
         };
       };
 
-      // MODO RÁPIDO ('price'): usado em "Atualizar B3" — foca só em cotação + DY sem sobrecarregar proxies
+      // MODO RÁPIDO ('price'): usado em "Atualizar B3" — garante cotação + DY 12m(%) + fundamentos em paralelo (Brapi + Fundamentus + fallback Yahoo)
       if (mode === 'price') {
-        const brapi = await fetchFromBrapi(clean, false);
+        const brapiPromise = fetchFromBrapi(clean, true);
+        const fundPromise = fetchFromFundamentus(clean);
+
+        const brapi = await brapiPromise;
+        const needsFund = !brapi || brapi.price <= 0 || brapi.dividendYield === null || (brapi.roe === null && brapi.pvp === null);
+        const fund = await waitWithTimeout(fundPromise, needsFund ? 3400 : 450);
+
         let yahoo = null;
-        if (!brapi || brapi.price <= 0) {
-          yahoo = await fetchFromYahooChart(clean, true);
+        const hasPriceYet = (brapi?.price > 0) || (fund?.price > 0);
+        const hasDyYet = (fund?.dividendYield !== null && fund?.dividendYield !== undefined) || (brapi?.dividendYield !== null && brapi?.dividendYield !== undefined);
+        if (!hasPriceYet || !hasDyYet) {
+          yahoo = await waitWithTimeout(fetchFromYahooChart(clean, true), hasPriceYet ? 2800 : 5200);
         }
 
-        const price = brapi?.price ?? yahoo?.price ?? null;
+        const price = brapi?.price ?? yahoo?.price ?? fund?.price ?? null;
         if (!price || price <= 0) return buildStaleFallback();
+
+        const dividendYield = fund?.dividendYield ?? brapi?.dividendYield ?? yahoo?.dividendYield ?? null;
+        const dyConfirmed = Boolean(
+          fund?.dyConfirmed ||
+          brapi?.dyConfirmed ||
+          (yahoo?.dividendYield !== null && yahoo?.dividendYield > 0)
+        );
+        const roe = fund?.roe ?? brapi?.roe ?? null;
+        const pvp = fund?.pvp ?? brapi?.pvp ?? null;
+        const marketCap = fund?.marketCap ?? brapi?.marketCap ?? null;
+        const cagr = fund?.cagr ?? brapi?.cagr ?? null;
+        const netDebt = fund?.netDebt ?? brapi?.netDebt ?? null;
+        const netDebtToEbitda = brapi?.netDebtToEbitda ?? null;
+        const sources = [brapi?.source, fund?.source, yahoo?.source].filter(Boolean);
 
         const nowTs = Date.now();
         const result = {
           ticker: clean,
-          source: brapi ? 'brapi' : 'yahoo',
+          source: sources.join('+') || 'b3',
           price: Number(price),
-          dividendYield: brapi?.dividendYield ?? yahoo?.dividendYield ?? null,
-          roe: brapi?.roe ?? null,
-          marketCap: brapi?.marketCap ?? null,
-          cagr: brapi?.cagr ?? null,
-          netDebt: brapi?.netDebt ?? null,
-          netDebtToEbitda: brapi?.netDebtToEbitda ?? null,
-          name: brapi?.name || yahoo?.name || clean,
+          dividendYield,
+          dyConfirmed,
+          roe,
+          pvp,
+          marketCap,
+          cagr,
+          netDebt,
+          netDebtToEbitda,
+          name: brapi?.name || fund?.name || yahoo?.name || clean,
           cachedAt: nowTs,
           elapsedMs: nowTs - startedAt
         };
-        setB3QuoteCacheEntry(clean, { ts: nowTs, hasFull: false, data: result });
+        setB3QuoteCacheEntry(clean, {
+          ts: nowTs,
+          hasFull: Boolean(fund || (brapi && (brapi.roe !== null || brapi.pvp !== null || brapi.marketCap !== null))),
+          data: result
+        });
         return result;
       }
 
@@ -3227,11 +3551,16 @@
 
       const price = b?.price ?? y?.price ?? f?.price ?? null;
       const dividendYield = f?.dividendYield ?? b?.dividendYield ?? y?.dividendYield ?? null;
+      const dyConfirmed = Boolean(
+        f?.dyConfirmed ||
+        b?.dyConfirmed ||
+        (y?.dividendYield !== null && y?.dividendYield > 0)
+      );
       const roe = f?.roe ?? b?.roe ?? null;
       const marketCap = f?.marketCap ?? b?.marketCap ?? null;
       const cagr = f?.cagr ?? b?.cagr ?? null;
       const netDebt = f?.netDebt ?? b?.netDebt ?? null;
-      const pvp = f?.pvp ?? null;
+      const pvp = f?.pvp ?? b?.pvp ?? null;
       const netDebtToEbitda = b?.netDebtToEbitda ?? null;
 
       const hasAnyData =
@@ -3251,6 +3580,7 @@
         source: sources.join('+'),
         price: typeof price === 'number' && price > 0 ? Number(price) : 0,
         dividendYield,
+        dyConfirmed,
         roe,
         marketCap,
         cagr,
@@ -3737,8 +4067,8 @@
       const filledSet = new Set();
       const clean = String(rawTicker || quote?.ticker || '').trim().toUpperCase().replace(/\.SA$/, '');
       const profile = B3_COMPANY_PROFILES[clean] || null;
-      const effectiveClass = assetClassOverride || profile?.assetClass || 'Ações';
-      const isFii = effectiveClass === 'FIIs';
+      const effectiveClass = assetClassOverride || profile?.assetClass || (/11$/.test(clean) ? 'Fundos Imobiliários' : 'Ações Nacionais');
+      const isFii = isRealEstateAssetClass(effectiveClass);
 
       // 1) Aplica fatos estruturais conhecidos do ativo na B3 (se catalogado)
       if (profile && profile.base) {
@@ -4877,7 +5207,7 @@
       };
 
       const handleExportJSON = async (options = {}) => {
-        const data = { version: '1.7', exportedAt: new Date().toISOString(), transactions, investments, assets, fixedIncomeTitles, rfRates, loans, goals, budgetTargets, cardSettings, paidInvoices, quickTemplates, customYears: availableYears, brapiToken: getSavedBrapiToken() };
+        const data = { version: '1.8', exportedAt: new Date().toISOString(), transactions, investments, assets, fixedIncomeTitles, rfRates, loans, goals, budgetTargets, cardSettings, paidInvoices, quickTemplates, customYears: availableYears, brapiToken: getSavedBrapiToken(), brapiActiveUser: getSavedBrapiActiveUser(), brapiProfiles: getSavedBrapiProfiles() };
         const dateTag = new Date().toISOString().slice(0, 10);
         const filename = `financas-backup-${dateTag}.json`;
         const jsonContent = JSON.stringify(data, null, 2);
@@ -5060,8 +5390,11 @@
                   if (parsed.paidInvoices) setPaidInvoices(parsed.paidInvoices);
                   if (Array.isArray(parsed.quickTemplates)) setQuickTemplates(parsed.quickTemplates);
                   if (Array.isArray(parsed.customYears)) setCustomYears(parsed.customYears);
+                  if (Array.isArray(parsed.brapiProfiles) && parsed.brapiProfiles.length > 0) {
+                    saveBrapiProfiles(parsed.brapiProfiles);
+                  }
                   if (typeof parsed.brapiToken === 'string' && parsed.brapiToken.trim()) {
-                    saveBrapiToken(parsed.brapiToken);
+                    saveBrapiToken(parsed.brapiToken, parsed.brapiActiveUser || null);
                   }
                   triggerToast('Backup restaurado com sucesso!');
                 }
@@ -6954,8 +7287,24 @@
       const [syncProgress, setSyncProgress] = useState('');
       const [showB3ApiModal, setShowB3ApiModal] = useState(false);
       const [brapiTokenInput, setBrapiTokenInput] = useState(() => getSavedBrapiToken());
+      const [brapiUserInput, setBrapiUserInput] = useState(() => getSavedBrapiActiveUser() || 'Pedro');
+      const [brapiProfiles, setBrapiProfiles] = useState(() => getSavedBrapiProfiles());
       const [hasBrapiToken, setHasBrapiToken] = useState(() => Boolean(getSavedBrapiToken()));
       const [isTestingB3Api, setIsTestingB3Api] = useState(false);
+
+      useEffect(() => {
+        const syncVaultState = () => {
+          const tok = getSavedBrapiToken();
+          const usr = getSavedBrapiActiveUser();
+          const profs = getSavedBrapiProfiles();
+          setHasBrapiToken(Boolean(tok));
+          setBrapiProfiles(profs);
+          if (tok) setBrapiTokenInput(tok);
+          if (usr) setBrapiUserInput(usr);
+        };
+        window.addEventListener('financas-brapi-token-changed', syncVaultState);
+        return () => window.removeEventListener('financas-brapi-token-changed', syncVaultState);
+      }, []);
       const [b3TestResult, setB3TestResult] = useState(null);
       const [b3OfflineReport, setB3OfflineReport] = useState(null);
       const [showBuyModal, setShowBuyModal] = useState(false);
@@ -7728,6 +8077,9 @@
 
           const updatedCount = quoteById.size;
           const liveCount = Array.from(quoteById.values()).filter((q) => !q.staleCache).length;
+          const dyUpdatedCount = Array.from(quoteById.values()).filter(
+            (q) => !q.staleCache && q.dividendYield !== null && (q.dividendYield > 0 || q.dyConfirmed)
+          ).length;
           const cachedFallbackCount = updatedCount - liveCount;
           const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1).replace('.', ',');
 
@@ -7740,13 +8092,49 @@
                 const syncLabel = found.staleCache
                   ? formatB3CacheTimestamp(ts) || a.lastSync || nowTime
                   : nowTime;
+                const nextDy =
+                  found.dividendYield !== null && (found.dividendYield > 0 || found.dyConfirmed)
+                    ? found.dividendYield
+                    : a.dividendYield;
+
+                // Atualiza critérios objetivos ao vivo (ROE, CAGR, Dividendos, Tamanho, Endividamento / P/VP, Rendimentos, Patrimônio) sem sobrescrever respostas subjetivas
+                let nextCriteria = a.criteriaAnswers || {};
+                if (!found.staleCache) {
+                  const isFii = isRealEstateAssetClass(a.assetClass);
+                  const liveUpdates = {};
+                  if (isFii) {
+                    if (found.pvp !== null && Number.isFinite(found.pvp) && found.pvp > 0) liveUpdates.fiiPvp = found.pvp <= 1.05;
+                    if (found.dividendYield !== null && Number.isFinite(found.dividendYield) && (found.dividendYield > 0 || found.dyConfirmed)) {
+                      liveUpdates.fiiDividendos = found.dividendYield > 0;
+                    }
+                    if (found.marketCap !== null && Number.isFinite(found.marketCap) && found.marketCap > 0) {
+                      liveUpdates.fiiPatrimonio = found.marketCap >= 500000000;
+                    }
+                  } else {
+                    if (found.roe !== null && Number.isFinite(found.roe)) liveUpdates.roe = found.roe > 5;
+                    if (found.cagr !== null && Number.isFinite(found.cagr)) liveUpdates.cagr = found.cagr > 5;
+                    if (found.dividendYield !== null && Number.isFinite(found.dividendYield) && (found.dividendYield > 0 || found.dyConfirmed)) {
+                      liveUpdates.dividendos = found.dividendYield > 0;
+                    }
+                    if (found.marketCap !== null && Number.isFinite(found.marketCap) && found.marketCap > 0) {
+                      liveUpdates.tamanho = found.marketCap >= 15000000000;
+                    }
+                    if (found.netDebtToEbitda !== null && Number.isFinite(found.netDebtToEbitda)) {
+                      liveUpdates.endividamento = found.netDebtToEbitda < 2;
+                    } else if (found.netDebt !== null && Number.isFinite(found.netDebt) && found.netDebt <= 0) {
+                      liveUpdates.endividamento = true;
+                    }
+                  }
+                  if (Object.keys(liveUpdates).length > 0) {
+                    nextCriteria = { ...nextCriteria, ...liveUpdates };
+                  }
+                }
+
                 return {
                   ...a,
                   currentPrice: found.price,
-                  dividendYield:
-                    found.dividendYield !== null && found.dividendYield > 0
-                      ? found.dividendYield
-                      : a.dividendYield,
+                  dividendYield: nextDy,
+                  criteriaAnswers: nextCriteria,
                   lastSync: syncLabel,
                   lastSyncTs: ts
                 };
@@ -7754,6 +8142,7 @@
             );
             if (liveCount > 0) {
               const extraParts = [];
+              if (dyUpdatedCount > 0) extraParts.push(`${dyUpdatedCount} DY 12m`);
               if (cachedFallbackCount > 0) extraParts.push(`${cachedFallbackCount} do cache local`);
               if (updatedCount < assets.length) extraParts.push(`${assets.length - updatedCount} sem resposta`);
               const extraTxt = extraParts.length > 0 ? ` (${extraParts.join(', ')})` : '';
@@ -7777,35 +8166,77 @@
       const handleSaveBrapiToken = (e) => {
         e.preventDefault();
         const clean = brapiTokenInput.trim();
-        saveBrapiToken(clean);
-        setHasBrapiToken(Boolean(clean));
+        const userName = brapiUserInput.trim() || 'Pedro';
+        if (clean) {
+          const nextProfiles = upsertBrapiUserProfile(userName, clean);
+          setBrapiProfiles(nextProfiles);
+          setBrapiUserInput(userName);
+          setHasBrapiToken(true);
+          clearB3QuoteCache();
+          B3_PROXY_COOLDOWN.clear();
+          setB3TestResult(null);
+          triggerToast(`Token salvo para ${userName}! Ele fica guardado mesmo após atualizações.`);
+        } else {
+          saveBrapiToken('', '');
+          setHasBrapiToken(false);
+          clearB3QuoteCache();
+          B3_PROXY_COOLDOWN.clear();
+          setB3TestResult(null);
+          triggerToast('Token ativo desativado (perfis salvos mantidos).', 'info');
+        }
+      };
+
+      const handleSelectBrapiProfile = (profile) => {
+        if (!profile || !profile.token) return;
+        saveBrapiToken(profile.token, profile.userName);
+        setBrapiTokenInput(profile.token);
+        setBrapiUserInput(profile.userName);
+        setHasBrapiToken(true);
         clearB3QuoteCache();
         B3_PROXY_COOLDOWN.clear();
         setB3TestResult(null);
-        triggerToast(clean ? 'Token Brapi salvo! Consultas B3 ficarão diretas e rápidas.' : 'Token Brapi removido (usando modo gratuito com fallback).', 'info');
+        triggerToast(`Token de ${profile.userName} ativado!`);
+      };
+
+      const handleDeleteBrapiProfile = (profile) => {
+        if (!profile) return;
+        const nextProfiles = deleteBrapiUserProfile(profile.id);
+        setBrapiProfiles(nextProfiles);
+        const curTok = getSavedBrapiToken();
+        setBrapiTokenInput(curTok);
+        setBrapiUserInput(getSavedBrapiActiveUser() || 'Pedro');
+        setHasBrapiToken(Boolean(curTok));
+        triggerToast(`Perfil ${profile.userName} removido.`, 'info');
       };
 
       const handleTestB3Connection = async () => {
         if (isTestingB3Api) return;
         setIsTestingB3Api(true);
         setB3TestResult(null);
-        // Salva temporariamente o valor digitado antes de testar
-        saveBrapiToken(brapiTokenInput.trim());
-        setHasBrapiToken(Boolean(brapiTokenInput.trim()));
+        const typedToken = brapiTokenInput.trim();
+        if (typedToken) {
+          const nextProfiles = upsertBrapiUserProfile(brapiUserInput.trim() || 'Pedro', typedToken);
+          setBrapiProfiles(nextProfiles);
+          setHasBrapiToken(true);
+        }
         deleteB3QuoteCacheEntry('BBAS3');
         try {
           const quote = await fetchB3QuoteData('BBAS3', { mode: 'full', forceRefresh: true, allowStaleFallback: false });
           if (quote) {
-            const { filledLabels } = buildAutoCriteriaFromQuote(quote);
+            const { filledLabels } = buildAutoCriteriaFromQuote(quote, 'BBAS3', 'Ações Nacionais');
             setB3TestResult({
               ok: true,
               ticker: quote.ticker,
               price: quote.price,
+              dividendYield: quote.dividendYield,
               source: quote.source,
               elapsedMs: quote.elapsedMs,
               filledLabels
             });
-            triggerToast(`Teste OK: BBAS3 ${formatBRL(quote.price)} em ${(quote.elapsedMs / 1000).toFixed(1).replace('.', ',')}s!`);
+            const dyTxt = quote.dividendYield !== null && Number.isFinite(quote.dividendYield)
+              ? ` • DY ${quote.dividendYield.toFixed(1).replace('.', ',')}%`
+              : '';
+            triggerToast(`Teste OK: BBAS3 ${formatBRL(quote.price)}${dyTxt} em ${(quote.elapsedMs / 1000).toFixed(1).replace('.', ',')}s!`);
           } else {
             setB3TestResult({ ok: false });
             triggerToast('Falha no teste online. Verifique internet ou adicione seu token gratuito da Brapi.', 'error');
@@ -7857,7 +8288,7 @@
         setIsPullingEvalB3(true);
         triggerToast(`Consultando dados de ${clean} na B3...`, 'info');
         try {
-          const quote = await fetchB3QuoteData(clean, { mode: 'full', forceRefresh: false });
+          const quote = await fetchB3QuoteData(clean, { mode: 'full', forceRefresh: true });
           const { updates, filledLabels, profile } = buildAutoCriteriaFromQuote(quote, clean, assetClassOverride);
 
           if (!quote && filledLabels.length === 0) {
@@ -7879,7 +8310,7 @@
                       ...a,
                       currentPrice: quote.price > 0 ? quote.price : a.currentPrice,
                       dividendYield:
-                        quote.dividendYield !== null && quote.dividendYield > 0
+                        quote.dividendYield !== null && (quote.dividendYield > 0 || quote.dyConfirmed)
                           ? quote.dividendYield
                           : a.dividendYield,
                       lastSync: syncLabel,
@@ -9985,304 +10416,6 @@
                         <label className="block text-[10px] text-[#285280] dark:text-sky-400 font-extrabold mb-0.5">Cotação B3</label>
                         <input type="text" inputMode="numeric" value={numberToMaskedBRL(asset.currentPrice)} onChange={(e) => handleQuickUpdateAssetField(asset.id, 'currentPrice', e.target.value)} placeholder="0,00" className="w-full bg-transparent text-xs sm:text-sm font-black text-slate-950 dark:text-white focus:outline-none" />
                       </div>
-                      <div className="p-2 rounded-xl bg-[#81D41A]/30 dark:bg-slate-900 border border-lime-600/30 dark:border-emerald-500/30">
-                        <label className="block text-[10px] text-[#007a24] dark:text-emerald-400 font-extrabold mb-0.5">DY 12m (%)</label>
-                        <input type="number" step="0.01" inputMode="decimal" value={asset.dividendYield} onChange={(e) => handleQuickUpdateAssetField(asset.id, 'dividendYield', e.target.value)} className="w-full bg-transparent text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-300 focus:outline-none" />
-                      </div>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-[#FFF5CE] dark:bg-slate-900/60 border border-amber-300/70 dark:border-slate-800 space-y-1.5 text-[11px]">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1.5">
-                          <Icon name="Coins" className="w-3.5 h-3.5 text-[#007a24] dark:text-emerald-400 shrink-0" />
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">
-                            Proventos: <strong className="text-[#007a24] dark:text-emerald-400">{formatBRL(monthlyDivEst)}/mês</strong> ({formatBRL(annualDivEst)}/ano)
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openProvisionModalFor(asset)}
-                            className="px-2 py-1 rounded-lg bg-[#FF8000]/20 dark:bg-amber-500/15 border border-orange-500/30 dark:border-amber-500/30 text-slate-950 dark:text-amber-300 font-extrabold text-[10px]"
-                          >
-                            + Provisionar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDividendModal(asset)}
-                            className="px-2.5 py-1 rounded-lg bg-[#81D41A] dark:bg-emerald-500/20 text-slate-950 dark:text-emerald-300 font-extrabold text-[10px]"
-                          >
-                            + Receber
-                          </button>
-                        </div>
-                      </div>
-                      {(() => {
-                        const provList = (asset.provisionedDividends || []).filter((pv) => (Number(pv.amount) || 0) > 0);
-                        if (provList.length === 0) return null;
-                        const provSum = provList.reduce((acc, pv) => acc + (Number(pv.amount) || 0), 0);
-                        const nextPay = [...provList]
-                          .filter((pv) => pv.payDate)
-                          .sort((a, b) => a.payDate.localeCompare(b.payDate))[0];
-                        return (
-                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-amber-300/60 dark:border-slate-800 text-[10px]">
-                            <span className="font-bold text-slate-700 dark:text-amber-300 flex items-center gap-1">
-                              <Icon name="Calendar" className="w-3 h-3 text-[#FF8000] dark:text-amber-400" />
-                              A receber ({provList.length}): <strong className="text-[#007a24] dark:text-emerald-400">{formatBRL(provSum)}</strong>
-                            </span>
-                            {nextPay?.payDate && (
-                              <span className="font-bold text-slate-600 dark:text-slate-400">
-                                Próx. pag.: {formatIsoDateBR(nextPay.payDate)}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-amber-300/60 dark:border-slate-800/70 text-slate-600 dark:text-slate-400">
-                      <span>Investido: <strong className="text-slate-900 dark:text-slate-200">{formatBRL(totalPaid)}</strong></span>
-                      <div className="flex items-center gap-2">
-                        <span>Atual: <strong className="text-slate-950 dark:text-white">{formatBRL(totalCurr)}</strong></span>
-                        <button type="button" onClick={() => setExpandedAssetId(isExpanded ? null : asset.id)} className="text-[#285280] dark:text-sky-400 font-extrabold underline">
-                          {isExpanded ? 'Ocultar' : `Ordens (${(asset.purchases?.length || 0) + (asset.sales?.length || 0)})`}
-                        </button>
-                      </div>
-                    </div>
-
-                    {isExpanded && (
-                      <div className="pt-2 border-t border-amber-300/60 dark:border-slate-800/70 space-y-2 text-[11px]">
-                        {(asset.purchases || []).length > 0 && (
-                          <div className="space-y-1">
-                            <p className="text-slate-600 dark:text-slate-400 font-bold">Compras (Preço Médio):</p>
-                            {(asset.purchases || []).map((p) => (
-                              <div key={p.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFF5CE] dark:bg-slate-900">
-                                <span className="text-slate-700 dark:text-slate-400">{p.date}</span>
-                                <span className="text-slate-900 dark:text-slate-200 font-bold">{p.quantity} × {formatBRL(p.price)}</span>
-                                <span className="text-[#285280] dark:text-sky-400 font-extrabold">{formatBRL(p.quantity * p.price)}</span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {(asset.sales || []).length > 0 && (
-                          <div className="space-y-1">
-                            <p className="text-slate-600 dark:text-slate-400 font-bold">Vendas Realizadas:</p>
-                            {(asset.sales || []).map((s) => (
-                              <div key={s.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFD7D7]/60 dark:bg-slate-900 gap-2">
-                                <span className="text-slate-700 dark:text-slate-400">{s.date}</span>
-                                <span className="text-slate-900 dark:text-slate-200 font-bold">{s.quantity} × {formatBRL(s.sellPrice)}</span>
-                                <span className={`font-black ${s.realizedProfit >= 0 ? 'text-[#007a24] dark:text-emerald-400' : 'text-[#FF0000] dark:text-rose-400'}`}>
-                                  {s.realizedProfit >= 0 ? '+' : ''}{formatBRL(s.realizedProfit)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              });
-              })()}
-            </div>
-          </section>
-
-          {/* TESOURO DIRETO & RENDA FIXA DETALHADA */}
-          <section className="rounded-3xl bg-[#FFFFD7] dark:bg-slate-900/75 border border-amber-300/75 dark:border-slate-800 p-4 space-y-3.5 shadow-sm">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-[#FF8000] dark:bg-amber-500/20 flex items-center justify-center">
-                  <Icon name="Coins" className="w-4 h-4 text-white dark:text-amber-400" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      Tesouro Direto & Renda Fixa ({evaluatedRfTitles.length})
-                    </h3>
-                    {(() => {
-                      const maturedCount = evaluatedRfTitles.filter((t) => t.evalData?.isMatured).length;
-                      const soonCount = evaluatedRfTitles.filter((t) => !t.evalData?.isMatured && t.evalData?.isMaturingSoon).length;
-                      return (
-                        <>
-                          {maturedCount > 0 && (
-                            <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-[#FF0000] text-white">
-                              {maturedCount} vencido{maturedCount > 1 ? 's' : ''}
-                            </span>
-                          )}
-                          {soonCount > 0 && (
-                            <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-[#FF8000] text-white dark:bg-amber-500 dark:text-slate-950">
-                              {soonCount} vence{soonCount > 1 ? 'm' : ''} ≤ 90d
-                            </span>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    Taxas contratadas, vencimentos e rendimento estimado
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  disabled={isSyncingRfRates}
-                  onClick={handleSyncRfRates}
-                  className="px-2.5 py-2 rounded-xl bg-[#729FCF] dark:bg-sky-500/20 text-slate-950 dark:text-sky-300 font-extrabold text-[11px] flex items-center gap-1 transition active:scale-95 disabled:opacity-60"
-                  title="Buscar Selic, CDI, IPCA (Banco Central) e taxas do Tesouro Direto online"
-                >
-                  <Icon name="RefreshCw" className={`w-3 h-3 ${isSyncingRfRates ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingRfRates ? 'Buscando...' : 'Atualizar Taxas'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowRfRatesPanel((prev) => !prev)}
-                  className="px-2.5 py-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 border border-amber-300/80 dark:border-slate-700 text-slate-800 dark:text-amber-300 font-extrabold text-[11px] flex items-center gap-1 transition active:scale-95"
-                  title="Ajustar manualmente taxas de referência (Selic, CDI e IPCA)"
-                >
-                  <Icon name="SlidersHorizontal" className="w-3 h-3" />
-                  <span>Taxas</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openNewRfModal}
-                  className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[#FF8000] dark:bg-amber-500 text-white dark:text-slate-950 font-extrabold text-xs transition active:scale-95"
-                >
-                  <Icon name="Plus" className="w-3.5 h-3.5" />
-                  <span>Título</span>
-                </button>
-              </div>
-            </div>
-
-            {/* BARRA RESUMIDA DOS INDEXADORES OFICIAIS (SELIC / CDI / IPCA) */}
-            <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/70 border border-amber-300/70 dark:border-slate-800 text-[11px]">
-              <div className="flex items-center gap-2 flex-wrap font-extrabold text-slate-800 dark:text-slate-200">
-                <span>Selic: <strong className="text-[#007a24] dark:text-emerald-400">{(Number(rfRates.selicAnnual) || 0).toFixed(2).replace('.', ',')}%</strong></span>
-                <span className="text-slate-400">•</span>
-                <span>CDI: <strong className="text-[#285280] dark:text-sky-400">{(Number(rfRates.cdiAnnual) || 0).toFixed(2).replace('.', ',')}%</strong></span>
-                <span className="text-slate-400">•</span>
-                <span>IPCA 12m: <strong className="text-[#FF8000] dark:text-amber-400">{(Number(rfRates.ipcaAnnual) || 0).toFixed(2).replace('.', ',')}%</strong></span>
-              </div>
-              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
-                {rfRates.source
-                  ? `${rfRates.source}${rfRates.lastSync ? ` • ${rfRates.lastSync}` : ''}`
-                  : 'Toque em "Atualizar Taxas"'}
-              </span>
-            </div>
-
-            {/* TAXAS AO VIVO DO TESOURO DIRETO (EXIBIDO AO EXPANDIR) */}
-            {rfTitlesExpanded && Array.isArray(rfRates.tesouroQuotes) && rfRates.tesouroQuotes.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-600 dark:text-slate-400 px-0.5">
-                  <span>Taxas Hoje no Tesouro Direto (toque para cadastrar título):</span>
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  {rfRates.tesouroQuotes.map((bond, idx) => (
-                    <button
-                      key={`${bond.name}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        setEditingRfId(null);
-                        setRfName(bond.name);
-                        setRfCategory(bond.group || 'Tesouro Selic');
-                        setRfInstitution('BTG');
-                        setRfIndexer(bond.indexer || 'SELIC');
-                        setRfRateValue(String(bond.rate));
-                        setRfInvested('');
-                        setRfManualCurr('');
-                        setRfStartDate(new Date().toISOString().slice(0, 10));
-                        setRfMaturityDate(bond.maturityDate || '2029-03-01');
-                        setRfTaxExempt(false);
-                        setShowRfModal(true);
-                      }}
-                      className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900 border border-amber-300/80 dark:border-slate-700 hover:border-[#FF8000] text-left transition active:scale-95"
-                    >
-                      <span className="block text-[10px] font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
-                        {bond.name}
-                      </span>
-                      <span className="block text-[10px] font-black text-[#007a24] dark:text-emerald-400 whitespace-nowrap">
-                        {bond.indexer === 'SELIC'
-                          ? `Selic + ${Number(bond.rate).toFixed(2).replace('.', ',')}%`
-                          : bond.indexer === 'IPCA'
-                          ? `IPCA + ${Number(bond.rate).toFixed(2).replace('.', ',')}%`
-                          : `${Number(bond.rate).toFixed(2).replace('.', ',')}% a.a.`}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* PAINEL RÁPIDO DE INDEXADORES DE REFERÊNCIA (SELIC / CDI / IPCA) */}
-            {showRfRatesPanel && (
-              <div className="p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-200">
-                    Editar Indexadores (% ao ano)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isSyncingRfRates}
-                      onClick={handleSyncRfRates}
-                      className="text-[10px] font-extrabold text-[#007a24] dark:text-emerald-400 underline"
-                    >
-                      {isSyncingRfRates ? 'Sincronizando...' : 'Puxar do Banco Central'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRfRates(DEFAULT_RF_RATES);
-                        triggerToast('Taxas padrão restauradas.', 'info');
-                      }}
-                      className="text-[10px] font-bold text-[#285280] dark:text-sky-400 underline"
-                    >
-                      Restaurar padrão
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { key: 'selicAnnual', label: 'Selic (% a.a.)' },
-                    { key: 'cdiAnnual', label: 'CDI (% a.a.)' },
-                    { key: 'ipcaAnnual', label: 'IPCA (% a.a.)' }
-                  ].map((item) => (
-                    <div key={item.key} className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-300/70 dark:border-slate-700">
-                      <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">{item.label}</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        inputMode="decimal"
-                        value={rfRates[item.key]}
-                        onChange={(e) => {
-                          const v = parseFloat(e.target.value);
-                          setRfRates((prev) => ({ ...prev, [item.key]: isNaN(v) ? 0 : v }));
-                        }}
-                        className="w-full bg-transparent text-xs font-black text-slate-950 dark:text-white focus:outline-none"
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* RESUMO CONSOLIDADO DA RENDA FIXA */}
-            {evaluatedRfTitles.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800">
-                <div>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Aplicado</p>
-                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-200 mt-0.5">
-                    {formatBRL(rfTitlesInvestedTotal)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Atual Est. (Bruto)</p>
-                  <p className="text-xs sm:text-sm font-black text-slate-950 dark:text-white mt-0.5">
-                    {formatBRL(rfTitlesCurrentTotal)}
-                  </p>
-                </div>
-                <div>
                   <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Líquido (pós-IR)</p>
                   <p className="text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-400 mt-0.5">
                     {formatBRL(rfTitlesNetTotal)}
@@ -11424,17 +11557,17 @@
             );
           })()}
 
-          {/* MODAL DE CONFIGURAÇÃO DA API B3 (TOKEN GRATUITO BRAPI + TESTE DE CONEXÃO) */}
+          {/* MODAL DE CONFIGURAÇÃO DA API B3 (TOKEN GRATUITO BRAPI POR USUÁRIO + TESTE DE CONEXÃO) */}
           {showB3ApiModal && (
             <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-              <div className="w-full max-w-md bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
+              <div className="w-full max-w-md bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-base font-black text-slate-900 dark:text-white">
                       Configurar Consulta B3
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-400">
-                      Token gratuito opcional para consultas diretas e instantâneas
+                      Tokens salvos por usuário com cofre persistente no dispositivo
                     </p>
                   </div>
                   <button
@@ -11448,26 +11581,96 @@
 
                 <div className="p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 text-[11px] text-slate-700 dark:text-slate-300 space-y-1.5 leading-relaxed">
                   <p>
-                    <strong>Sem token:</strong> o app usa proxies públicos gratuitos (Yahoo Finance + Fundamentus), que podem oscilar ou demorar alguns segundos em horários de pico.
+                    <strong>Persistente entre atualizações:</strong> a chave de cada usuário fica guardada em 3 camadas locais (localStorage + IndexedDB + Backup JSON), sem precisar redigitar ao atualizar o app.
                   </p>
                   <p>
-                    <strong>Com token grátis da Brapi (brapi.dev):</strong> a cotação de qualquer ação ou FII da B3 (BBAS3, BLAU3, WEGE3, MXRF11...) volta em <strong>~0,3s</strong> direto da API, sem depender de proxy!
+                    <strong>Com token grátis da Brapi (brapi.dev):</strong> cotação + DY 12m + fundamentos ficam muito mais rápidos e estáveis.
                   </p>
                 </div>
 
                 <form onSubmit={handleSaveBrapiToken} className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-300 mb-1">
-                      Token Brapi.dev (opcional)
-                    </label>
-                    <input
-                      type="text"
-                      value={brapiTokenInput}
-                      onChange={(e) => setBrapiTokenInput(e.target.value)}
-                      placeholder="Cole seu token gratuito do painel brapi.dev"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 dark:text-slate-300 mb-1">
+                        Usuário / Perfil
+                      </label>
+                      <input
+                        type="text"
+                        value={brapiUserInput}
+                        onChange={(e) => setBrapiUserInput(e.target.value)}
+                        placeholder="Ex: Pedro"
+                        className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-slate-800 dark:text-slate-300 mb-1">
+                        Token Brapi.dev (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={brapiTokenInput}
+                        onChange={(e) => setBrapiTokenInput(e.target.value)}
+                        placeholder="Cole seu token gratuito do painel brapi.dev"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                      />
+                    </div>
                   </div>
+
+                  {brapiProfiles.length > 0 && (
+                    <div className="p-2.5 rounded-2xl bg-white/80 dark:bg-slate-950/70 border border-amber-300/70 dark:border-slate-800 space-y-1.5">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                        Tokens salvos por usuário ({brapiProfiles.length})
+                      </p>
+                      <div className="space-y-1.5 max-h-32 overflow-y-auto pr-0.5">
+                        {brapiProfiles.map((prof) => {
+                          const isActive = hasBrapiToken && prof.token === getSavedBrapiToken();
+                          return (
+                            <div
+                              key={prof.id}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${
+                                isActive
+                                  ? 'bg-[#81D41A]/20 dark:bg-emerald-500/15 border-[#00A933]/50 dark:border-emerald-500/40'
+                                  : 'bg-[#FFF5CE]/60 dark:bg-slate-900 border-amber-300/60 dark:border-slate-800'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-black text-slate-900 dark:text-white truncate">{prof.userName}</span>
+                                  {isActive && (
+                                    <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-[#00A933] text-white">
+                                      Ativo
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[10px] font-mono text-slate-600 dark:text-slate-400">
+                                  {maskApiToken(prof.token)}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {!isActive && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSelectBrapiProfile(prof)}
+                                    className="px-2 py-1 rounded-lg bg-[#729FCF] dark:bg-sky-500/20 text-slate-950 dark:text-sky-300 text-[10px] font-extrabold"
+                                  >
+                                    Usar
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteBrapiProfile(prof)}
+                                  title={`Remover token de ${prof.userName}`}
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
+                                >
+                                  <Icon name="Trash2" className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {b3TestResult && (
                     <div
@@ -11480,7 +11683,11 @@
                       {b3TestResult.ok ? (
                         <div className="space-y-0.5">
                           <p className="font-black">
-                            ✓ {b3TestResult.ticker}: {formatBRL(b3TestResult.price)} em {(b3TestResult.elapsedMs / 1000).toFixed(2).replace('.', ',')}s
+                            ✓ {b3TestResult.ticker}: {formatBRL(b3TestResult.price)}
+                            {b3TestResult.dividendYield !== null && Number.isFinite(b3TestResult.dividendYield)
+                              ? ` • DY ${b3TestResult.dividendYield.toFixed(2).replace('.', ',')}%`
+                              : ''}
+                            {' '}em {(b3TestResult.elapsedMs / 1000).toFixed(2).replace('.', ',')}s
                           </p>
                           <p className="text-[11px] opacity-90">
                             Fonte: <strong>{b3TestResult.source}</strong>
