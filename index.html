@@ -10747,24 +10747,26 @@
                     <button
                       type="button"
                       onClick={() => setRebalanceMode('auto')}
-                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold transition ${
+                      title="Peso automático conforme nota fundamentalista"
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${
                         rebalanceMode === 'auto'
                           ? 'bg-[#00A933] text-white dark:bg-emerald-500 dark:text-slate-950'
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      Auto (Nota -11 a +11)
+                      Auto
                     </button>
                     <button
                       type="button"
                       onClick={() => setRebalanceMode('manual')}
-                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold transition ${
+                      title="Definir peso manual por ativo dentro da classe"
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${
                         rebalanceMode === 'manual'
                           ? 'bg-[#FF8000] text-white dark:bg-amber-500 dark:text-slate-950'
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      % Manual
+                      Manual
                     </button>
                   </div>
                 </div>
@@ -10935,7 +10937,7 @@
                           )}
                         </div>
 
-                        <div className="text-right">
+                        <div className="flex items-center justify-end gap-1.5">
                           {isBuy ? (
                             <button
                               type="button"
@@ -10956,6 +10958,17 @@
                                 ? 'Avalie para calcular peso'
                                 : 'Equilibrada / Aguardar'}
                             </span>
+                          )}
+                          {item.qty === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAsset(item.id, item.ticker)}
+                              title={`Remover ${item.ticker} do radar de estudo`}
+                              aria-label={`Remover ${item.ticker}`}
+                              className="p-1.5 rounded-xl bg-white/80 dark:bg-slate-900 border border-rose-300/70 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition active:scale-95"
+                            >
+                              <Icon name="Trash2" className="w-3.5 h-3.5" />
+                            </button>
                           )}
                         </div>
                       </div>
@@ -11105,12 +11118,30 @@
                       );
                     })}
 
-                    <button
-                      type="submit"
-                      className="w-full py-3.5 rounded-2xl bg-[#81D41A] dark:bg-emerald-500 text-slate-950 font-black text-sm shadow-lg sticky bottom-0"
-                    >
-                      Salvar Nota ({liveEval.score >= 0 ? `+${liveEval.score}` : liveEval.score} pts • {liveEval.tier})
-                    </button>
+                    <div className="flex items-center gap-2 sticky bottom-0 pt-1 bg-[#FFFFD7] dark:bg-slate-900">
+                      {(Number(evalModalAsset.quantity) || 0) === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetId = evalModalAsset.id;
+                            const targetTicker = evalModalAsset.ticker;
+                            setEvalModalAsset(null);
+                            handleDeleteAsset(targetId, targetTicker);
+                          }}
+                          className="px-3.5 py-3.5 rounded-2xl bg-rose-50 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 font-extrabold text-xs flex items-center gap-1.5 shrink-0 transition active:scale-95"
+                          title="Remover esta ação do radar de estudo"
+                        >
+                          <Icon name="Trash2" className="w-4 h-4" />
+                          <span>Remover</span>
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className="flex-1 py-3.5 rounded-2xl bg-[#81D41A] dark:bg-emerald-500 text-slate-950 font-black text-sm shadow-lg"
+                      >
+                        Salvar Nota ({liveEval.score >= 0 ? `+${liveEval.score}` : liveEval.score} pts • {liveEval.tier})
+                      </button>
+                    </div>
                   </form>
                 </div>
               </div>
