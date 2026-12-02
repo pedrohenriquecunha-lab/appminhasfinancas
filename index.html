@@ -2648,8 +2648,15 @@
 
     function readBrapiCookie(name) {
       try {
-        const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/[.$?*|{}()[\]\\/+^]/g, '\\$&') + '=([^;]*)'));
-        return match ? decodeURIComponent(match[1]) : '';
+        const target = String(name || '');
+        const parts = (document.cookie || '').split('; ');
+        for (let i = 0; i < parts.length; i++) {
+          const idx = parts[i].indexOf('=');
+          if (idx > 0 && parts[i].slice(0, idx) === target) {
+            return decodeURIComponent(parts[i].slice(idx + 1));
+          }
+        }
+        return '';
       } catch (e) {
         return '';
       }
@@ -10414,8 +10421,252 @@
                       </div>
                       <div className="p-2 rounded-xl bg-[#729FCF]/25 dark:bg-slate-900 border border-blue-400/50 dark:border-sky-500/30">
                         <label className="block text-[10px] text-[#285280] dark:text-sky-400 font-extrabold mb-0.5">Cotação B3</label>
-                        <input type="text" inputMode="numeric" value={numberToMaskedBRL(asset.currentPrice)} onChange={(e) => handleQuickUpdateAssetField(asset.id, 'currentPrice', e.target.value)} placeholder="0,00" className="w-full bg-transparent text-xs sm:text-sm font-black text-slate-950 dark:text-white focus:outline-none" />
+                      <div className="p-2 rounded-xl bg-[#81D41A]/30 dark:bg-slate-900 border border-lime-600/30 dark:border-emerald-500/30">
+                        <label className="block text-[10px] text-[#007a24] dark:text-emerald-400 font-extrabold mb-0.5">DY 12m (%)</label>
+                        <input type="number" step="0.01" inputMode="decimal" value={asset.dividendYield} onChange={(e) => handleQuickUpdateAssetField(asset.id, 'dividendYield', e.target.value)} className="w-full bg-transparent text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-300 focus:outline-none" />
                       </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-[#FFF5CE] dark:bg-slate-900/60 border border-amber-300/70 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                      <div className="flex items-center gap-1.5">
+                        <Icon name="Coins" className="w-3.5 h-3.5 text-[#007a24] dark:text-emerald-400 shrink-0" />
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          Proventos: <strong className="text-[#007a24] dark:text-emerald-400">{formatBRL(monthlyDivEst)}/mês</strong> ({formatBRL(annualDivEst)}/ano)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openDividendModal(asset)}
+                        className="px-2.5 py-1 rounded-lg bg-[#81D41A] dark:bg-emerald-500/20 text-slate-950 dark:text-emerald-300 font-extrabold text-[10px]"
+                      >
+                        + Receber
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-amber-300/60 dark:border-slate-800/70 text-slate-600 dark:text-slate-400">
+                      <span>Investido: <strong className="text-slate-900 dark:text-slate-200">{formatBRL(totalPaid)}</strong></span>
+                      <div className="flex items-center gap-2">
+                        <span>Atual: <strong className="text-slate-950 dark:text-white">{formatBRL(totalCurr)}</strong></span>
+                        <button type="button" onClick={() => setExpandedAssetId(isExpanded ? null : asset.id)} className="text-[#285280] dark:text-sky-400 font-extrabold underline">
+                          {isExpanded ? 'Ocultar' : `Ordens (${(asset.purchases?.length || 0) + (asset.sales?.length || 0)})`}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="pt-2 border-t border-amber-300/60 dark:border-slate-800/70 space-y-2 text-[11px]">
+                        {(asset.purchases || []).length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-slate-600 dark:text-slate-400 font-bold">Compras (Preço Médio):</p>
+                            {(asset.purchases || []).map((p) => (
+                              <div key={p.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFF5CE] dark:bg-slate-900">
+                                <span className="text-slate-700 dark:text-slate-400">{p.date}</span>
+                                <span className="text-slate-900 dark:text-slate-200 font-bold">{p.quantity} × {formatBRL(p.price)}</span>
+                                <span className="text-[#285280] dark:text-sky-400 font-extrabold">{formatBRL(p.quantity * p.price)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {(asset.sales || []).length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-slate-600 dark:text-slate-400 font-bold">Vendas (Lucro Realizado):</p>
+                            {(asset.sales || []).map((s) => (
+                              <div key={s.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFD7D7]/60 dark:bg-slate-900">
+                                <span className="text-slate-700 dark:text-slate-400">{s.date}</span>
+                                <span className="text-slate-900 dark:text-slate-200 font-bold">{s.quantity} × {formatBRL(s.price)}</span>
+                                <span className={`font-extrabold ${(Number(s.realizedProfit) || 0) >= 0 ? 'text-[#007a24] dark:text-emerald-400' : 'text-[#FF0000] dark:text-rose-400'}`}>
+                                  {(Number(s.realizedProfit) || 0) >= 0 ? '+' : ''}{formatBRL(s.realizedProfit || 0)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+                });
+              })()}
+            </div>
+          </section>
+
+          {/* TESOURO DIRETO & RENDA FIXA DETALHADA */}
+          <section className="rounded-3xl bg-[#FFFFD7] dark:bg-slate-900/75 border border-amber-300/75 dark:border-slate-800 p-4 space-y-3.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-[#FF8000] dark:bg-amber-500/20 flex items-center justify-center">
+                  <Icon name="Coins" className="w-4 h-4 text-white dark:text-amber-400" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Tesouro Direto & Renda Fixa ({evaluatedRfTitles.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Taxas contratadas, vencimentos e rendimento estimado
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  disabled={isSyncingRfRates}
+                  onClick={handleSyncRfRates}
+                  className="px-2.5 py-2 rounded-xl bg-[#729FCF] dark:bg-sky-500/20 text-slate-950 dark:text-sky-300 font-extrabold text-[11px] flex items-center gap-1 transition active:scale-95 disabled:opacity-60"
+                  title="Buscar Selic, CDI, IPCA (Banco Central) e taxas do Tesouro Direto online"
+                >
+                  <Icon name="RefreshCw" className={`w-3 h-3 ${isSyncingRfRates ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingRfRates ? 'Buscando...' : 'Atualizar Taxas'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRfRatesPanel((prev) => !prev)}
+                  className="px-2.5 py-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 border border-amber-300/80 dark:border-slate-700 text-slate-800 dark:text-amber-300 font-extrabold text-[11px] flex items-center gap-1 transition active:scale-95"
+                  title="Ajustar manualmente taxas de referência (Selic, CDI e IPCA)"
+                >
+                  <Icon name="SlidersHorizontal" className="w-3 h-3" />
+                  <span>Taxas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewRfModal}
+                  className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[#FF8000] dark:bg-amber-500 text-white dark:text-slate-950 font-extrabold text-xs transition active:scale-95"
+                >
+                  <Icon name="Plus" className="w-3.5 h-3.5" />
+                  <span>Título</span>
+                </button>
+              </div>
+            </div>
+
+            {/* BARRA RESUMIDA DOS INDEXADORES OFICIAIS (SELIC / CDI / IPCA) */}
+            <div className="flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/70 border border-amber-300/70 dark:border-slate-800 text-[11px]">
+              <div className="flex items-center gap-2 flex-wrap font-extrabold text-slate-800 dark:text-slate-200">
+                <span>Selic: <strong className="text-[#007a24] dark:text-emerald-400">{(Number(rfRates.selicAnnual) || 0).toFixed(2).replace('.', ',')}%</strong></span>
+                <span className="text-slate-400">•</span>
+                <span>CDI: <strong className="text-[#285280] dark:text-sky-400">{(Number(rfRates.cdiAnnual) || 0).toFixed(2).replace('.', ',')}%</strong></span>
+                <span className="text-slate-400">•</span>
+                <span>IPCA 12m: <strong className="text-[#FF8000] dark:text-amber-400">{(Number(rfRates.ipcaAnnual) || 0).toFixed(2).replace('.', ',')}%</strong></span>
+              </div>
+              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                {rfRates.source
+                  ? `${rfRates.source}${rfRates.lastSync ? ` • ${rfRates.lastSync}` : ''}`
+                  : 'Toque em "Atualizar Taxas"'}
+              </span>
+            </div>
+
+            {/* TAXAS AO VIVO DO TESOURO DIRETO (QUANDO SINCRONIZADO) */}
+            {Array.isArray(rfRates.tesouroQuotes) && rfRates.tesouroQuotes.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-600 dark:text-slate-400 px-0.5">
+                  <span>Taxas Hoje no Tesouro Direto (toque para cadastrar título):</span>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {rfRates.tesouroQuotes.map((bond, idx) => (
+                    <button
+                      key={`${bond.name}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setEditingRfId(null);
+                        setRfName(bond.name);
+                        setRfCategory(bond.group || 'Tesouro Selic');
+                        setRfInstitution('BTG');
+                        setRfIndexer(bond.indexer || 'SELIC');
+                        setRfRateValue(String(bond.rate));
+                        setRfInvested('');
+                        setRfManualCurr('');
+                        setRfStartDate(new Date().toISOString().slice(0, 10));
+                        setRfMaturityDate(bond.maturityDate || '2029-03-01');
+                        setRfTaxExempt(false);
+                        setShowRfModal(true);
+                      }}
+                      className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900 border border-amber-300/80 dark:border-slate-700 hover:border-[#FF8000] text-left transition active:scale-95"
+                    >
+                      <span className="block text-[10px] font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                        {bond.name}
+                      </span>
+                      <span className="block text-[10px] font-black text-[#007a24] dark:text-emerald-400 whitespace-nowrap">
+                        {bond.indexer === 'SELIC'
+                          ? `Selic + ${Number(bond.rate).toFixed(2).replace('.', ',')}%`
+                          : bond.indexer === 'IPCA'
+                          ? `IPCA + ${Number(bond.rate).toFixed(2).replace('.', ',')}%`
+                          : `${Number(bond.rate).toFixed(2).replace('.', ',')}% a.a.`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* PAINEL RÁPIDO DE INDEXADORES DE REFERÊNCIA (SELIC / CDI / IPCA) */}
+            {showRfRatesPanel && (
+              <div className="p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-200">
+                    Editar Indexadores (% ao ano)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSyncingRfRates}
+                      onClick={handleSyncRfRates}
+                      className="text-[10px] font-extrabold text-[#007a24] dark:text-emerald-400 underline"
+                    >
+                      {isSyncingRfRates ? 'Sincronizando...' : 'Puxar do Banco Central'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRfRates(DEFAULT_RF_RATES);
+                        triggerToast('Taxas padrão restauradas.', 'info');
+                      }}
+                      className="text-[10px] font-bold text-[#285280] dark:text-sky-400 underline"
+                    >
+                      Restaurar padrão
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { key: 'selicAnnual', label: 'Selic (% a.a.)' },
+                    { key: 'cdiAnnual', label: 'CDI (% a.a.)' },
+                    { key: 'ipcaAnnual', label: 'IPCA (% a.a.)' }
+                  ].map((item) => (
+                    <div key={item.key} className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-300/70 dark:border-slate-700">
+                      <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-0.5">{item.label}</label>
+                      <input
+                        type="number"
+                        step="0.05"
+                        inputMode="decimal"
+                        value={rfRates[item.key]}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          setRfRates((prev) => ({ ...prev, [item.key]: isNaN(v) ? 0 : v }));
+                        }}
+                        className="w-full bg-transparent text-xs font-black text-slate-950 dark:text-white focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* RESUMO CONSOLIDADO DA RENDA FIXA */}
+            {evaluatedRfTitles.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800">
+                <div>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Aplicado</p>
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-200 mt-0.5">
+                    {formatBRL(rfTitlesInvestedTotal)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Atual Est. (Bruto)</p>
+                  <p className="text-xs sm:text-sm font-black text-slate-950 dark:text-white mt-0.5">
+                    {formatBRL(rfTitlesCurrentTotal)}
+                  </p>
+                </div>
+                <div>
                   <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Líquido (pós-IR)</p>
                   <p className="text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-400 mt-0.5">
                     {formatBRL(rfTitlesNetTotal)}
