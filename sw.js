@@ -1,4 +1,4 @@
-const APP_CACHE = 'financas-pwa-v6';
+const APP_CACHE = 'financas-pwa-v7';
 const CDN_CACHE = 'financas-cdn-v2';
 const ACTIVE_CACHES = [APP_CACHE, CDN_CACHE];
 
