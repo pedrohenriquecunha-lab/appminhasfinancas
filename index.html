@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Finanças Pessoal - Controle & Patrimônio</title>
+  <title>Finanças</title>
   <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#81D41A" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#020617" media="(prefers-color-scheme: dark)" />
@@ -638,6 +638,16 @@
       };
     }
 
+    function getEffectiveCardMonthlyFee(year, month, cardId, cardSettings, cardFeeOverrides) {
+      const key = `${year}-${month}-${cardId}`;
+      if (cardFeeOverrides && Object.prototype.hasOwnProperty.call(cardFeeOverrides, key)) {
+        const ov = Number(cardFeeOverrides[key]);
+        return Number.isFinite(ov) && ov > 0 ? ov : 0;
+      }
+      const cfg = cardSettings?.[cardId];
+      return cfg?.hasAnnualFee && Number(cfg?.monthlyFee) > 0 ? Number(cfg.monthlyFee) : 0;
+    }
+
     // ========================================================================
     // MÁSCARA MONETÁRIA AUTOMÁTICA (VÍRGULA DESLIZA CONFORME DIGITA)
     // ========================================================================
@@ -1025,7 +1035,7 @@
       addExp(8, 'Conforto', 'Combustível cred', 762.17);
       addExp(8, 'Conforto', 'Riachuelo', 299.98);
       addExp(8, 'Conforto', 'Pulseira relógio', 19.99);
-      addExp(8, 'Conforto', 'Fatura btg', 20.00, 'BTG');
+      addExp(8, 'Conforto', 'Fatura btg', 20.00, 'BTG', 'Pix / Débito');
 
       // OUTUBRO
       addInc(9, 'Salário líquido', 'Salário líquido', 7189.16);
@@ -1084,7 +1094,7 @@
       addExp(10, 'Prazeres', 'Ifood', 13.13);
       addExp(10, 'Prazeres', 'Ifood', 24.00);
       addExp(10, 'Conforto', 'Limpeza carro 2', 225.00);
-      addExp(10, 'Conforto', 'Fatura cart btg', 20.00, 'BTG');
+      addExp(10, 'Conforto', 'Fatura cart btg', 20.00, 'BTG', 'Pix / Débito');
       addExp(10, 'Conforto', 'Oleo banho', 69.98);
       addExp(10, 'Conforto', 'Pedágio', 21.95);
       addExp(10, 'Conforto', 'Purificador de ar', 1535.00);
@@ -3802,6 +3812,7 @@
     const DEFAULT_PIN_CONFIG = {
       enabled: false,
       pinHash: '',
+      requireOnOpen: true,
       autoLockOnHide: true,
       hint: ''
     };
@@ -3830,6 +3841,7 @@
             return {
               ...DEFAULT_PIN_CONFIG,
               ...parsed,
+              requireOnOpen: parsed.requireOnOpen !== false,
               enabled: Boolean(parsed.enabled && parsed.pinHash)
             };
           }
@@ -3876,19 +3888,43 @@
         return false;
       })();
 
+      const shouldFixHistoricalBtgFee = (() => {
+        try {
+          if (localStorage.getItem('financas_btg_fee_fix_v1') !== '1') {
+            localStorage.setItem('financas_btg_fee_fix_v1', '1');
+            return true;
+          }
+        } catch (e) {}
+        return false;
+      })();
+
       const [transactions, setTransactions] = useState(() => {
         try {
           const saved = localStorage.getItem('financas_2026_tx');
           if (saved) {
             const parsed = JSON.parse(saved);
             if (Array.isArray(parsed)) {
-              const normalized = parsed.map((t) => ({
-                ...t,
-                year: t.year ?? 2026,
-                day: t.day ?? null,
-                account: normalizeAccount(t.account),
-                paymentMethod: t.paymentMethod || inferPaymentMethod(t.description || '')
-              }));
+              const normalized = parsed.map((t) => {
+                const yr = t.year ?? 2026;
+                const descLow = String(t.description || '').trim().toLowerCase();
+                let pm = t.paymentMethod || inferPaymentMethod(t.description || '');
+                if (
+                  shouldFixHistoricalBtgFee &&
+                  yr === 2026 &&
+                  (t.month === 8 || t.month === 10) &&
+                  (descLow === 'fatura btg' || descLow === 'fatura cart btg') &&
+                  Number(t.amount) === 20
+                ) {
+                  pm = 'Pix / Débito';
+                }
+                return {
+                  ...t,
+                  year: yr,
+                  day: t.day ?? null,
+                  account: normalizeAccount(t.account),
+                  paymentMethod: pm
+                };
+              });
               if (shouldApplyOds2425Import) {
                 const keptOtherYears = normalized.filter((t) => t.year !== 2024 && t.year !== 2025);
                 return [...buildHistoricalTransactions2024_2025(), ...keptOtherYears];
@@ -4052,6 +4088,14 @@
         return {};
       });
 
+      const [cardFeeOverrides, setCardFeeOverrides] = useState(() => {
+        try {
+          const saved = localStorage.getItem('financas_card_fee_overrides');
+          if (saved) return JSON.parse(saved);
+        } catch (e) {}
+        return {};
+      });
+
       const [fixedIncomeTitles, setFixedIncomeTitles] = useState(() => {
         if (shouldApplyBtgImport) {
           return INITIAL_FIXED_INCOME_TITLES;
@@ -4105,6 +4149,7 @@
       useEffect(() => { try { localStorage.setItem('financas_years', JSON.stringify(customYears)); } catch (e) {} }, [customYears]);
       useEffect(() => { try { localStorage.setItem('financas_card_settings', JSON.stringify(cardSettings)); } catch (e) {} }, [cardSettings]);
       useEffect(() => { try { localStorage.setItem('financas_paid_invoices', JSON.stringify(paidInvoices)); } catch (e) {} }, [paidInvoices]);
+      useEffect(() => { try { localStorage.setItem('financas_card_fee_overrides', JSON.stringify(cardFeeOverrides)); } catch (e) {} }, [cardFeeOverrides]);
       useEffect(() => { try { localStorage.setItem('financas_2026_fixed_income', JSON.stringify(fixedIncomeTitles)); } catch (e) {} }, [fixedIncomeTitles]);
       useEffect(() => { try { localStorage.setItem('financas_rf_rates', JSON.stringify(rfRates)); } catch (e) {} }, [rfRates]);
 
@@ -4151,7 +4196,7 @@
       const [pinConfig, setPinConfig] = useState(() => loadPinConfig());
       const [isLocked, setIsLocked] = useState(() => {
         const cfg = loadPinConfig();
-        return Boolean(cfg.enabled && cfg.pinHash);
+        return Boolean(cfg.enabled && cfg.pinHash && cfg.requireOnOpen !== false);
       });
       const [showPinSettingsModal, setShowPinSettingsModal] = useState(false);
       const hiddenAtRef = useRef(null);
@@ -4441,10 +4486,15 @@
 
         let totalCardFees = 0;
         Object.values(cards).forEach((c) => {
-          if (c.hasAnnualFee && c.monthlyFee > 0) {
-            c.dueThisMonthCredit += c.monthlyFee;
+          const feeKey = `${selectedYear}-${selectedMonth}-${c.id}`;
+          const hasOverride = Object.prototype.hasOwnProperty.call(cardFeeOverrides || {}, feeKey);
+          const effFee = getEffectiveCardMonthlyFee(selectedYear, selectedMonth, c.id, cardSettings, cardFeeOverrides);
+          c.effectiveMonthlyFee = effFee;
+          c.hasMonthlyFeeOverride = hasOverride;
+          if (effFee > 0) {
+            c.dueThisMonthCredit += effFee;
             c.dueCount += 1;
-            totalCardFees += c.monthlyFee;
+            totalCardFees += effFee;
           }
         });
 
@@ -4510,7 +4560,7 @@
           totalPurchasedThisMonth,
           totalCardFees
         };
-      }, [monthTransactions, transactions, selectedYear, selectedMonth, cardSettings, paidInvoices]);
+      }, [monthTransactions, transactions, selectedYear, selectedMonth, cardSettings, cardFeeOverrides, paidInvoices]);
 
       const filteredMonthTransactions = useMemo(() => {
         if (selectedInvoiceCard) {
@@ -4532,16 +4582,17 @@
             });
 
           const cfg = cardSettings?.[selectedInvoiceCard];
-          if (cfg?.hasAnnualFee && Number(cfg.monthlyFee) > 0) {
+          const effFee = getEffectiveCardMonthlyFee(selectedYear, selectedMonth, selectedInvoiceCard, cardSettings, cardFeeOverrides);
+          if (effFee > 0) {
             invoiceItems.unshift({
               id: `fee-${selectedYear}-${selectedMonth}-${selectedInvoiceCard}`,
               year: selectedYear,
               month: selectedMonth,
-              day: cfg.dueDay || 5,
+              day: cfg?.dueDay || 5,
               type: 'expense',
               category: 'Custos Fixos',
               description: `Mensalidade / Anuidade ${selectedInvoiceCard}`,
-              amount: Number(cfg.monthlyFee),
+              amount: effFee,
               account: selectedInvoiceCard,
               paymentMethod: 'Crédito',
               isVirtualFee: true
@@ -4573,7 +4624,7 @@
           }
           return true;
         });
-      }, [monthTransactions, transactions, selectedYear, selectedMonth, selectedInvoiceCard, cardSettings, selectedTypeFilter, selectedPillarFilter, selectedBankFilter, onlyInstallments, searchQuery]);
+      }, [monthTransactions, transactions, selectedYear, selectedMonth, selectedInvoiceCard, cardSettings, cardFeeOverrides, selectedTypeFilter, selectedPillarFilter, selectedBankFilter, onlyInstallments, searchQuery]);
 
       // Resumo de gastos parcelados no mês atual e comprometimento nos meses futuros
       const installmentSummary = useMemo(() => {
@@ -4620,20 +4671,21 @@
         };
       }, [transactions, selectedYear, selectedMonth]);
 
-      // Cálculos anuais (inclui mensalidade recorrente dos cartões)
+      // Cálculos anuais (inclui mensalidade recorrente dos cartões com suporte a isenção/ajuste por mês)
       const annualData = useMemo(() => {
-        const monthlyCardFeeTotal = Object.values(cardSettings || {}).reduce(
-          (acc, c) => acc + (c?.hasAnnualFee && Number(c?.monthlyFee) > 0 ? Number(c.monthlyFee) : 0),
-          0
-        );
+        const cardIds = Object.keys(cardSettings || DEFAULT_CARD_SETTINGS);
 
         const monthly = MONTHS.map((name, idx) => {
+          const monthFeeTotal = cardIds.reduce(
+            (acc, cid) => acc + getEffectiveCardMonthlyFee(selectedYear, idx, cid, cardSettings, cardFeeOverrides),
+            0
+          );
           const mTxs = transactions.filter((t) => (t.year ?? 2026) === selectedYear && t.month === idx);
           let income = 0;
-          let expense = monthlyCardFeeTotal;
+          let expense = monthFeeTotal;
           const pillars = {};
           EXPENSE_PILLARS.forEach((p) => (pillars[p.id] = 0));
-          pillars['Custos Fixos'] = monthlyCardFeeTotal;
+          pillars['Custos Fixos'] = monthFeeTotal;
 
           mTxs.forEach((t) => {
             if (t.type === 'income') income += t.amount;
@@ -4695,16 +4747,19 @@
           avgBalance: totalBalance / 12,
           pillarTotals
         };
-      }, [transactions, selectedYear, cardSettings]);
+      }, [transactions, selectedYear, cardSettings, cardFeeOverrides]);
 
       // Consolidado multi-anos
       const multiYearSummary = useMemo(() => {
-        const yearlyCardFeeTotal = Object.values(cardSettings || {}).reduce(
-          (acc, c) => acc + (c?.hasAnnualFee && Number(c?.monthlyFee) > 0 ? Number(c.monthlyFee) * 12 : 0),
-          0
-        );
+        const cardIds = Object.keys(cardSettings || DEFAULT_CARD_SETTINGS);
 
         const byYear = availableYears.map((yr) => {
+          let yearlyCardFeeTotal = 0;
+          for (let mIdx = 0; mIdx < 12; mIdx++) {
+            cardIds.forEach((cid) => {
+              yearlyCardFeeTotal += getEffectiveCardMonthlyFee(yr, mIdx, cid, cardSettings, cardFeeOverrides);
+            });
+          }
           const yrTxs = transactions.filter((t) => (t.year ?? 2026) === yr);
           let income = 0;
           let expense = yearlyCardFeeTotal;
@@ -4744,7 +4799,7 @@
         });
 
         return { byYear, grandIncome, grandExpense, grandBalance, allPillars };
-      }, [transactions, availableYears, cardSettings]);
+      }, [transactions, availableYears, cardSettings, cardFeeOverrides]);
 
       // Salvar transação (suporta parcelamento cruzando anos)
       const handleSaveTransaction = (payload) => {
@@ -4877,7 +4932,7 @@
       };
 
       const handleExportJSON = async (options = {}) => {
-        const data = { version: '1.7', exportedAt: new Date().toISOString(), transactions, investments, assets, fixedIncomeTitles, rfRates, loans, goals, budgetTargets, cardSettings, paidInvoices, quickTemplates, customYears: availableYears, brapiToken: getSavedBrapiToken() };
+        const data = { version: '1.8', exportedAt: new Date().toISOString(), transactions, investments, assets, fixedIncomeTitles, rfRates, loans, goals, budgetTargets, cardSettings, cardFeeOverrides, paidInvoices, quickTemplates, customYears: availableYears, brapiToken: getSavedBrapiToken() };
         const dateTag = new Date().toISOString().slice(0, 10);
         const filename = `financas-backup-${dateTag}.json`;
         const jsonContent = JSON.stringify(data, null, 2);
@@ -5057,6 +5112,7 @@
                   if (Array.isArray(parsed.goals)) setGoals(parsed.goals);
                   if (parsed.budgetTargets) setBudgetTargets(parsed.budgetTargets);
                   if (parsed.cardSettings) setCardSettings(parsed.cardSettings);
+                  if (parsed.cardFeeOverrides) setCardFeeOverrides(parsed.cardFeeOverrides);
                   if (parsed.paidInvoices) setPaidInvoices(parsed.paidInvoices);
                   if (Array.isArray(parsed.quickTemplates)) setQuickTemplates(parsed.quickTemplates);
                   if (Array.isArray(parsed.customYears)) setCustomYears(parsed.customYears);
@@ -5075,6 +5131,27 @@
         };
         reader.readAsText(file);
         e.target.value = '';
+      };
+
+      const handleSetCardFeeOverride = (yr, mo, cardId, valueOrNull) => {
+        const key = `${yr}-${mo}-${cardId}`;
+        setCardFeeOverrides((prev) => {
+          const next = { ...(prev || {}) };
+          if (valueOrNull === null || valueOrNull === undefined) {
+            delete next[key];
+          } else {
+            const num = Math.max(0, Number(valueOrNull) || 0);
+            next[key] = Number(num.toFixed(2));
+          }
+          return next;
+        });
+        if (valueOrNull === null || valueOrNull === undefined) {
+          triggerToast(`Mensalidade padrão restaurada para ${cardId} em ${SHORT_MONTHS[mo]}/${yr}.`, 'info');
+        } else if (Number(valueOrNull) === 0) {
+          triggerToast(`${cardId} isento de mensalidade em ${SHORT_MONTHS[mo]}/${yr}!`, 'success');
+        } else {
+          triggerToast(`Mensalidade ${cardId} ajustada para ${formatBRL(Number(valueOrNull))} em ${SHORT_MONTHS[mo]}/${yr}.`, 'success');
+        }
       };
 
       const handleToggleInvoicePaid = (cardObj) => {
@@ -5134,6 +5211,7 @@
             setGoals(INITIAL_GOALS);
             setBudgetTargets(INITIAL_BUDGET_TARGETS);
             setPaidInvoices({});
+            setCardFeeOverrides({});
             setQuickTemplates(INITIAL_QUICK_TEMPLATES);
             setCustomYears([2024, 2025, 2026, 2027, 2028]);
             triggerToast('Dados originais da planilha restaurados!');
@@ -5209,46 +5287,26 @@
             </div>
           )}
 
-          {/* CABEÇALHO (NO MODO CLARO: IDENTIDADE DA PLANILHA COM LARANJA #FF8000 E VERDE #81D41A) */}
-          <header className="app-shell-nonprint sticky top-0 z-30 bg-[#FFFFD7]/95 dark:bg-slate-950/90 backdrop-blur-xl border-b border-amber-300/70 dark:border-slate-800/80">
-            <div className="max-w-3xl mx-auto px-4 pt-3 pb-2">
-              <div className="flex items-center justify-between mb-2.5">
+          {/* CABEÇALHO LIMPO E RESPONSIVO (SEM CORTES NO CELULAR) */}
+          <header className="app-shell-nonprint sticky top-0 z-30 bg-[#FFFFF2]/95 dark:bg-slate-950/92 backdrop-blur-xl border-b border-amber-200/80 dark:border-slate-800/80 pt-[env(safe-area-inset-top)]">
+            <div className="max-w-3xl mx-auto px-3 sm:px-4 pt-2.5 pb-2">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                {/* ESQUERDA: MARCA MINIMALISTA + SELETOR DE ANO INTEGRADO */}
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#81D41A] dark:bg-gradient-to-br dark:from-emerald-500 dark:to-teal-600 flex items-center justify-center shadow-md border border-lime-600/30 dark:border-0 shrink-0">
-                    <Icon name="Wallet" className="w-5 h-5 text-slate-950" />
+                  <div className="w-8 h-8 rounded-xl bg-[#81D41A] dark:bg-gradient-to-br dark:from-emerald-500 dark:to-teal-600 flex items-center justify-center shadow-sm border border-lime-600/25 dark:border-0 shrink-0">
+                    <Icon name="Wallet" className="w-4 h-4 text-slate-950" />
                   </div>
-                  <div className="min-w-0">
-                    <h1 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
-                      Finanças <span className="text-[#FF8000] dark:text-emerald-400">{selectedYear}</span>
-                    </h1>
-                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400 leading-tight truncate flex items-center gap-1.5">
-                      {!isOnline && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9.5px] font-black shrink-0">
-                          Offline
-                        </span>
-                      )}
-                      <span className="truncate">
-                        {privacyMode
-                          ? 'Modo Privacidade • Valores ocultos'
-                          : !isOnline
-                          ? 'Modo Offline • Cache local ativo'
-                          : (theme === 'light' ? 'Tema Planilha • Multi-Anos' : 'Modo Escuro • Multi-Anos')}
-                      </span>
-                    </p>
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                  {/* SELETOR DE ANO (SOMENTE ANO ATUAL + BOTÃO '+' PARA ANOS FUTUROS OU PASSADOS) */}
-                  <div className="relative flex items-center bg-[#FFF5CE] dark:bg-slate-900 border border-amber-300 dark:border-slate-800 rounded-xl p-0.5">
+                  {/* SELETOR DE ANO INTEGRADO (SEM DUPLICIDADE E SEM CORTAR TEXTO) */}
+                  <div className="relative flex items-center bg-white/90 dark:bg-slate-900 border border-amber-200/90 dark:border-slate-800 rounded-xl p-0.5 shadow-xs">
                     <select
                       value={selectedYear}
                       onChange={(e) => setSelectedYear(Number(e.target.value))}
                       aria-label="Selecionar Ano"
-                      className="bg-transparent text-xs font-extrabold text-[#FF8000] dark:text-emerald-400 pl-1.5 sm:pl-2 pr-0.5 sm:pr-1 py-1 focus:outline-none cursor-pointer"
+                      className="bg-transparent text-xs font-black text-slate-900 dark:text-emerald-400 pl-2 pr-1 py-1 focus:outline-none cursor-pointer"
                     >
                       {availableYears.map((yr) => (
-                        <option key={yr} value={yr} className="bg-[#FFFFD7] dark:bg-slate-900 text-slate-900 dark:text-white">
+                        <option key={yr} value={yr} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
                           {yr}
                         </option>
                       ))}
@@ -5256,8 +5314,9 @@
                     <button
                       type="button"
                       onClick={() => setShowYearAddMenu((prev) => !prev)}
-                      className="p-1 rounded-lg text-slate-800 dark:text-slate-300 hover:bg-amber-200/70 dark:hover:bg-slate-800"
+                      className="p-1 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-amber-100/80 dark:hover:bg-slate-800 transition"
                       title="Adicionar ano futuro ou passado"
+                      aria-label="Adicionar ano"
                     >
                       <Icon name="Plus" className="w-3.5 h-3.5" />
                     </button>
@@ -5268,14 +5327,14 @@
                           className="fixed inset-0 z-40"
                           onClick={() => setShowYearAddMenu(false)}
                         />
-                        <div className="absolute right-0 top-9 z-50 w-44 rounded-2xl bg-[#FFFFD7] dark:bg-slate-900 border border-amber-300 dark:border-slate-700 shadow-2xl p-1.5 space-y-1">
+                        <div className="absolute left-0 top-9 z-50 w-44 rounded-2xl bg-[#FFFFF2] dark:bg-slate-900 border border-amber-200 dark:border-slate-700 shadow-2xl p-1.5 space-y-1">
                           <button
                             type="button"
                             onClick={() => {
                               handleAddNextYear();
                               setShowYearAddMenu(false);
                             }}
-                            className="w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold text-slate-900 dark:text-emerald-400 hover:bg-[#81D41A]/40 dark:hover:bg-slate-800 flex items-center justify-between"
+                            className="w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold text-slate-900 dark:text-emerald-400 hover:bg-[#81D41A]/30 dark:hover:bg-slate-800 flex items-center justify-between"
                           >
                             <span>Ano futuro</span>
                             <span>+ {Math.max(...availableYears) + 1}</span>
@@ -5286,7 +5345,7 @@
                               handleAddPrevYear();
                               setShowYearAddMenu(false);
                             }}
-                            className="w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold text-slate-900 dark:text-sky-400 hover:bg-[#729FCF]/35 dark:hover:bg-slate-800 flex items-center justify-between"
+                            className="w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold text-slate-900 dark:text-sky-400 hover:bg-[#729FCF]/25 dark:hover:bg-slate-800 flex items-center justify-between"
                           >
                             <span>Ano passado</span>
                             <span>+ {Math.min(...availableYears) - 1}</span>
@@ -5296,6 +5355,15 @@
                     )}
                   </div>
 
+                  {!isOnline && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[9.5px] font-black shrink-0">
+                      Offline
+                    </span>
+                  )}
+                </div>
+
+                {/* DIREITA: AÇÕES COMPACTAS E LIMPAS */}
+                <div className="flex items-center gap-1.5 shrink-0">
                   {/* MODO PRIVACIDADE (OCULTAR VALORES R$ •••••) */}
                   <button
                     type="button"
@@ -5307,10 +5375,10 @@
                         'info'
                       );
                     }}
-                    className={`relative p-1.5 sm:p-2 rounded-xl border transition active:scale-95 ${
+                    className={`relative p-2 rounded-xl border transition active:scale-95 ${
                       privacyMode
-                        ? 'bg-[#FF8000] dark:bg-amber-500 border-orange-600/60 dark:border-amber-400 text-white dark:text-slate-950 shadow-sm'
-                        : 'bg-[#FFF5CE] dark:bg-slate-900 hover:bg-amber-200/70 dark:hover:bg-slate-800 border-amber-300 dark:border-slate-800 text-slate-800 dark:text-slate-300'
+                        ? 'bg-[#FF8000] dark:bg-amber-500 border-orange-600/50 dark:border-amber-400 text-white dark:text-slate-950 shadow-sm'
+                        : 'bg-white/90 dark:bg-slate-900 hover:bg-amber-100/70 dark:hover:bg-slate-800 border-amber-200/90 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                     }`}
                     title={privacyMode ? 'Mostrar valores (desativar Modo Privacidade)' : 'Modo Privacidade (ocultar valores)'}
                     aria-label={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
@@ -5319,47 +5387,53 @@
                     <Icon name={privacyMode ? 'EyeOff' : 'Eye'} className="w-4 h-4" />
                   </button>
 
-                  {/* TRAVA RÁPIDA / BLOQUEIO POR PIN */}
+                  {/* CONFIGURAR SENHA / BLOQUEIO POR PIN */}
                   <button
-                    onClick={handleQuickLock}
-                    className={`relative p-1.5 sm:p-2 rounded-xl border transition active:scale-95 ${
+                    type="button"
+                    onClick={() => setShowPinSettingsModal(true)}
+                    className={`relative p-2 rounded-xl border transition active:scale-95 ${
                       pinConfig.enabled
-                        ? 'bg-[#81D41A]/30 dark:bg-emerald-500/15 border-lime-600/40 dark:border-emerald-500/30 text-slate-900 dark:text-emerald-300'
-                        : 'bg-[#FFF5CE] dark:bg-slate-900 border-amber-300 dark:border-slate-800 text-slate-800 dark:text-slate-300'
+                        ? 'bg-[#81D41A]/25 dark:bg-emerald-500/15 border-lime-600/40 dark:border-emerald-500/30 text-slate-900 dark:text-emerald-300'
+                        : 'bg-white/90 dark:bg-slate-900 hover:bg-amber-100/70 dark:hover:bg-slate-800 border-amber-200/90 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                     }`}
-                    title={pinConfig.enabled ? 'Trava Rápida (Bloquear agora)' : 'Configurar Bloqueio por PIN'}
-                    aria-label={pinConfig.enabled ? 'Travar app agora' : 'Configurar PIN'}
+                    title={pinConfig.enabled ? 'Gerenciar senha / Travar ou desativar PIN' : 'Configurar Bloqueio por PIN'}
+                    aria-label={pinConfig.enabled ? 'Gerenciar senha PIN' : 'Configurar PIN'}
                   >
                     <Icon name={pinConfig.enabled ? 'Lock' : 'Unlock'} className="w-4 h-4" />
                     {pinConfig.enabled && (
-                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#00A933] border-2 border-[#FFFFD7] dark:border-slate-950" />
+                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#00A933] border-2 border-[#FFFFF2] dark:border-slate-950" />
                     )}
                   </button>
 
                   {/* RESUMO EXECUTIVO (PDF / WHATSAPP) */}
                   <button
+                    type="button"
                     onClick={() => setShowExecutiveModal(true)}
-                    className="p-1.5 sm:p-2 rounded-xl bg-[#729FCF]/35 dark:bg-sky-500/15 hover:bg-[#729FCF]/60 dark:hover:bg-sky-500/25 border border-blue-400/60 dark:border-sky-500/30 text-slate-900 dark:text-sky-300 transition active:scale-95"
+                    className="p-2 rounded-xl bg-white/90 dark:bg-slate-900 hover:bg-amber-100/70 dark:hover:bg-slate-800 border border-amber-200/90 dark:border-slate-800 text-[#285280] dark:text-sky-300 transition active:scale-95"
                     title="Resumo Executivo (PDF / WhatsApp)"
                     aria-label="Resumo Executivo"
                   >
                     <Icon name="FileText" className="w-4 h-4" />
                   </button>
 
-                  {/* ALTERNAR TEMA CLARO (PLANILHA) / ESCURO */}
+                  {/* ALTERNAR TEMA CLARO / ESCURO */}
                   <button
+                    type="button"
                     onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-                    className="p-1.5 sm:p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-900 hover:bg-amber-200/70 dark:hover:bg-slate-800 border border-amber-300 dark:border-slate-800 text-slate-800 dark:text-amber-300 transition active:scale-95"
-                    title={theme === 'light' ? 'Ativar Modo Escuro' : 'Ativar Modo Claro (Cores da Planilha)'}
+                    className="p-2 rounded-xl bg-white/90 dark:bg-slate-900 hover:bg-amber-100/70 dark:hover:bg-slate-800 border border-amber-200/90 dark:border-slate-800 text-slate-700 dark:text-amber-300 transition active:scale-95"
+                    title={theme === 'light' ? 'Ativar Modo Escuro' : 'Ativar Modo Claro'}
+                    aria-label={theme === 'light' ? 'Ativar Modo Escuro' : 'Ativar Modo Claro'}
                   >
                     <Icon name={theme === 'light' ? 'Moon' : 'Sun'} className="w-4 h-4" />
                   </button>
 
                   {/* METAS DE ORÇAMENTO */}
                   <button
+                    type="button"
                     onClick={() => setShowBudgetModal(true)}
-                    className="p-1.5 sm:p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-900 hover:bg-amber-200/70 dark:hover:bg-slate-800 border border-amber-300 dark:border-slate-800 text-slate-800 dark:text-slate-300 transition active:scale-95"
+                    className="p-2 rounded-xl bg-white/90 dark:bg-slate-900 hover:bg-amber-100/70 dark:hover:bg-slate-800 border border-amber-200/90 dark:border-slate-800 text-slate-700 dark:text-slate-300 transition active:scale-95"
                     title="Metas de Orçamento"
+                    aria-label="Metas de Orçamento"
                   >
                     <Icon name="SlidersHorizontal" className="w-4 h-4" />
                   </button>
@@ -5459,7 +5533,25 @@
                 onDelete={handleDeleteTransaction}
                 onCloneFixed={handleCloneFixedCosts}
                 onOpenAdd={() => { setEditingTx(null); setShowAddModal(true); }}
+                onOpenAddForPillar={(pillarId) => {
+                  setEditingTx({
+                    id: null,
+                    type: 'expense',
+                    category: pillarId,
+                    year: selectedYear,
+                    month: selectedMonth,
+                    day: new Date().getDate(),
+                    description: '',
+                    amount: '',
+                    account: 'Banco do Brasil',
+                    paymentMethod: 'Pix / Débito',
+                    isDuplicate: true
+                  });
+                  setShowAddModal(true);
+                }}
+                allMonthTransactions={monthTransactions}
                 onOpenCardSettings={() => setShowCardSettingsModal(true)}
+                onSetCardFeeOverride={handleSetCardFeeOverride}
               />
             )}
 
@@ -5801,9 +5893,25 @@
       selectedTypeFilter, setSelectedTypeFilter, selectedBankFilter = 'ALL', setSelectedBankFilter,
       onlyInstallments = false, setOnlyInstallments, installmentSummary,
       selectedInvoiceCard, setSelectedInvoiceCard,
-      onToggleInvoicePaid, onEdit, onDuplicate, onDelete, onCloneFixed, onOpenAdd, onOpenCardSettings
+      onToggleInvoicePaid, onEdit, onDuplicate, onDelete, onCloneFixed, onOpenAdd, onOpenAddForPillar, allMonthTransactions = [], onOpenCardSettings, onSetCardFeeOverride
     }) {
       const [showFutureInstallments, setShowFutureInstallments] = useState(false);
+      const [pillarDetailModalId, setPillarDetailModalId] = useState(null);
+      const [feeEditModal, setFeeEditModal] = useState(null);
+      const [feeEditValue, setFeeEditValue] = useState('');
+      const openFeeEditor = (cardObj) => {
+        if (!cardObj) return;
+        const curr = Number(cardObj.effectiveMonthlyFee) || 0;
+        const defFee = cardObj.hasAnnualFee && Number(cardObj.monthlyFee) > 0 ? Number(cardObj.monthlyFee) : 0;
+        setFeeEditValue(curr > 0 ? numberToMaskedBRL(curr) : '');
+        setFeeEditModal({
+          cardId: cardObj.id,
+          cardShort: cardObj.short || cardObj.id,
+          currentFee: curr,
+          defaultFee: defFee,
+          hasOverride: Boolean(cardObj.hasMonthlyFeeOverride)
+        });
+      };
       const {
         income,
         expense,
@@ -6069,7 +6177,7 @@
                   title="Configurar fechamento, vencimento e mensalidade dos cartões"
                 >
                   <Icon name="Settings" className="w-3 h-3" />
-                  <span>Datas</span>
+                  <span>Datas & Anuidade</span>
                 </button>
               </div>
             </div>
@@ -6146,16 +6254,32 @@
                           {isFilteringThisInvoice ? 'Ver tudo' : `${card.dueCount} item(ns)`}
                         </span>
                       </div>
+                    </button>
 
-                      <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 mt-1.5 pt-1.5 border-t border-amber-300/50 dark:border-slate-800/80 flex items-center justify-between gap-1">
-                        <span>Fech. dia {String(card.closingDay).padStart(2, '0')}</span>
+                    <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 pt-1.5 border-t border-amber-300/50 dark:border-slate-800/80 flex items-center justify-between gap-1">
+                      <span>Fech. dia {String(card.closingDay).padStart(2, '0')}</span>
+                      <button
+                        type="button"
+                        onClick={() => openFeeEditor(card)}
+                        title="Alterar ou isentar a mensalidade/anuidade deste cartão neste mês"
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-extrabold transition active:scale-95 ${
+                          card.effectiveMonthlyFee > 0
+                            ? 'bg-[#FF8000]/15 text-[#b45309] dark:bg-amber-500/20 dark:text-amber-300 hover:bg-[#FF8000]/25'
+                            : card.hasMonthlyFeeOverride
+                            ? 'bg-[#81D41A]/25 text-[#007a24] dark:bg-emerald-500/20 dark:text-emerald-300'
+                            : 'hover:bg-amber-200/60 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
                         <span>
-                          {card.hasAnnualFee && card.monthlyFee > 0
-                            ? `Mensal.: ${formatBRL(card.monthlyFee)}`
+                          {card.effectiveMonthlyFee > 0
+                            ? `Mensal.: ${formatBRL(card.effectiveMonthlyFee)}`
+                            : card.hasMonthlyFeeOverride
+                            ? 'Isento (mês)'
                             : 'Isento'}
                         </span>
-                      </div>
-                    </button>
+                        <Icon name="Edit3" className="w-2.5 h-2.5 opacity-80" />
+                      </button>
+                    </div>
 
                     {/* BOTÃO MARCAR COMO PAGA / REABRIR */}
                     <button
@@ -6183,9 +6307,14 @@
           {/* OS 6 PILARES FINANCEIROS (CORES EXATAS DOS CABEÇALHOS DA PLANILHA) */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between px-0.5">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-400">
-                Distribuição por Pilar
-              </h3>
+              <div>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-400">
+                  Distribuição por Pilar
+                </h3>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Toque em um pilar para ver todos os lançamentos do mês
+                </p>
+              </div>
               {selectedPillarFilter !== 'ALL' && (
                 <button
                   onClick={() => setSelectedPillarFilter('ALL')}
@@ -6205,18 +6334,25 @@
                 const pctUsed = targetVal > 0 ? Math.min(100, (spent / targetVal) * 100) : 0;
                 const isOver = targetVal > 0 && spent > targetVal;
                 const isSelected = selectedPillarFilter === pillar.id;
+                const pillarTxCount =
+                  (allMonthTransactions || []).filter((t) => t.type === 'expense' && t.category === pillar.id).length +
+                  (pillar.id === 'Custos Fixos'
+                    ? cardList.filter((c) => Number(c.effectiveMonthlyFee) > 0).length
+                    : 0);
 
                 return (
                   <button
                     key={pillar.id}
+                    type="button"
                     onClick={() => {
                       setSelectedInvoiceCard(null);
-                      setSelectedPillarFilter(isSelected ? 'ALL' : pillar.id);
+                      setPillarDetailModalId(pillar.id);
                     }}
+                    title={`Abrir os ${pillarTxCount} lançamento(s) de ${pillar.label} em ${MONTHS[monthIndex]}`}
                     className={`text-left p-3 rounded-2xl border transition-all active:scale-[0.98] shadow-sm ${
                       isSelected
                         ? 'bg-[#FFFF00]/40 dark:bg-slate-800 border-slate-900 dark:border-emerald-500 ring-2 ring-[#FF8000]'
-                        : 'bg-[#FFFFD7] dark:bg-slate-900/75 border-amber-300/75 dark:border-slate-800/80'
+                        : 'bg-[#FFFFD7] dark:bg-slate-900/75 border-amber-300/75 dark:border-slate-800/80 hover:border-[#FF8000]/70 dark:hover:border-emerald-500/40'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-2">
@@ -6263,6 +6399,10 @@
                           backgroundColor: isOver ? '#FF0000' : pillar.color
                         }}
                       />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 mt-1.5">
+                      <span>{pillarTxCount} {pillarTxCount === 1 ? 'lançamento' : 'lançamentos'}</span>
+                      <span className="text-[#285280] dark:text-sky-400 font-extrabold">Abrir →</span>
                     </div>
                   </button>
                 );
@@ -6577,7 +6717,32 @@
                         >
                           {isInc ? '+' : '-'} {formatBRL(tx.amount)}
                         </span>
-                        {!tx.isVirtualFee && (
+                        {tx.isVirtualFee ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cardObj = cardList.find((c) => c.id === tx.account);
+                                if (cardObj) openFeeEditor(cardObj);
+                                else onOpenCardSettings();
+                              }}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                              title="Editar ou isentar mensalidade deste mês"
+                              aria-label="Editar mensalidade"
+                            >
+                              <Icon name="Edit3" className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onSetCardFeeOverride && onSetCardFeeOverride(year, monthIndex, tx.account, 0)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#FF0000] dark:text-slate-400 dark:hover:text-rose-400"
+                              title="Isentar mensalidade neste mês (R$ 0,00)"
+                              aria-label="Isentar mensalidade neste mês"
+                            >
+                              <Icon name="Trash2" className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
                           <>
                             {typeof onDuplicate === 'function' && (
                               <button
@@ -6615,6 +6780,331 @@
               </div>
             )}
           </section>
+
+          {/* MODAL DE DETALHAMENTO DOS LANÇAMENTOS DO PILAR NO MÊS */}
+          {pillarDetailModalId && (() => {
+            const pillarObj = EXPENSE_PILLARS.find((p) => p.id === pillarDetailModalId);
+            if (!pillarObj) return null;
+            const spent = byPillar[pillarObj.id] || 0;
+            const targetPct = budgetTargets[pillarObj.id] ?? pillarObj.defaultTarget;
+            const targetVal = income > 0 ? (income * targetPct) / 100 : 0;
+            const remainingVal = targetVal - spent;
+            const pctUsed = targetVal > 0 ? Math.min(100, (spent / targetVal) * 100) : 0;
+            const isOver = targetVal > 0 && spent > targetVal;
+
+            const realItems = (allMonthTransactions || [])
+              .filter((t) => t.type === 'expense' && t.category === pillarObj.id)
+              .slice()
+              .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+
+            const virtualFees =
+              pillarObj.id === 'Custos Fixos'
+                ? cardList
+                    .filter((c) => Number(c.effectiveMonthlyFee) > 0)
+                    .map((c) => ({
+                      id: `pillar-fee-${year}-${monthIndex}-${c.id}`,
+                      year,
+                      month: monthIndex,
+                      day: c.dueDay || 5,
+                      type: 'expense',
+                      category: 'Custos Fixos',
+                      description: `Mensalidade / Anuidade ${c.id}`,
+                      amount: Number(c.effectiveMonthlyFee),
+                      account: c.id,
+                      paymentMethod: 'Crédito',
+                      isVirtualFee: true,
+                      cardObj: c
+                    }))
+                : [];
+
+            const pillarItems = [...virtualFees, ...realItems];
+
+            return (
+              <div
+                onClick={() => setPillarDetailModalId(null)}
+                className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-lg bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[88vh] flex flex-col gap-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-xs font-black px-2.5 py-1 rounded-xl ${pillarObj.badgeLight} dark:${pillarObj.badgeDark}`}>
+                          {pillarObj.label}
+                        </span>
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                          {MONTHS[monthIndex]}/{year}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-1">
+                        {pillarItems.length} {pillarItems.length === 1 ? 'lançamento neste mês' : 'lançamentos neste mês'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPillarDetailModalId(null)}
+                      className="p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 text-slate-700 dark:text-slate-400 shrink-0"
+                    >
+                      <Icon name="X" className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* RESUMO DO PILAR NO MÊS */}
+                  <div className="p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 space-y-2">
+                    <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">Total gasto no pilar</p>
+                        <p className="text-lg font-black text-slate-950 dark:text-white">{formatBRL(spent)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                          Meta ({targetPct}%): <strong className="text-slate-900 dark:text-slate-200">{formatBRL(targetVal)}</strong>
+                        </p>
+                        {targetVal > 0 && (
+                          <p className={`text-xs font-extrabold ${isOver ? 'text-[#FF0000] dark:text-rose-400' : 'text-[#007a24] dark:text-emerald-400'}`}>
+                            {isOver ? `Excedido em ${formatBRL(Math.abs(remainingVal))}` : `Restam ${formatBRL(remainingVal)}`}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="h-2 w-full bg-amber-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${targetVal > 0 ? pctUsed : spent > 0 ? 100 : 0}%`,
+                          backgroundColor: isOver ? '#FF0000' : pillarObj.color
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* LISTA COMPLETA DOS LANÇAMENTOS DO PILAR */}
+                  <div className="flex-1 overflow-y-auto space-y-2 pr-0.5 min-h-[120px]">
+                    {pillarItems.length === 0 ? (
+                      <div className="p-6 rounded-2xl bg-white/75 dark:bg-slate-950/50 border border-amber-300/60 dark:border-slate-800 text-center text-xs text-slate-600 dark:text-slate-400">
+                        Nenhum lançamento registrado em <strong>{pillarObj.label}</strong> em {MONTHS[monthIndex]}/{year}.
+                      </div>
+                    ) : (
+                      pillarItems.map((tx) => {
+                        const accObj = BANKS.find((b) => b.id === normalizeAccount(tx.account));
+                        const methodLabel = tx.paymentMethod || inferPaymentMethod(tx.description || '');
+                        const instMeta = parseInstallmentMeta(tx.description);
+                        const sharePct = spent > 0 ? (Number(tx.amount) / spent) * 100 : 0;
+                        return (
+                          <div
+                            key={tx.id}
+                            className="p-3 rounded-2xl bg-white/90 dark:bg-slate-950/75 border border-amber-300/70 dark:border-slate-800 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="text-xs sm:text-sm font-extrabold text-slate-950 dark:text-slate-100 truncate">
+                                  {tx.description}
+                                </p>
+                                {instMeta && (
+                                  <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-[#55308D]/15 text-[#55308D] dark:bg-violet-500/20 dark:text-violet-300 shrink-0">
+                                    {instMeta.label}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                                {tx.day && <span>Dia {String(tx.day).padStart(2, '0')}</span>}
+                                {accObj && (
+                                  <span className={`px-1.5 py-0.5 rounded-md border ${accObj.color}`}>
+                                    {accObj.short} • {methodLabel === 'Crédito' ? 'Créd.' : 'Pix'}
+                                  </span>
+                                )}
+                                <span>{sharePct.toFixed(0)}% do pilar</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-xs sm:text-sm font-black text-slate-950 dark:text-white mr-0.5">
+                                {formatBRL(tx.amount)}
+                              </span>
+                              {tx.isVirtualFee ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPillarDetailModalId(null);
+                                    if (tx.cardObj) openFeeEditor(tx.cardObj);
+                                    else onOpenCardSettings();
+                                  }}
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                  title="Ajustar ou isentar mensalidade"
+                                >
+                                  <Icon name="Edit3" className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPillarDetailModalId(null);
+                                      onEdit(tx);
+                                    }}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                    title="Editar lançamento"
+                                  >
+                                    <Icon name="Edit3" className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDelete(tx.id)}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-[#FF0000] dark:text-slate-400 dark:hover:text-rose-400"
+                                    title="Excluir lançamento"
+                                  >
+                                    <Icon name="Trash2" className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* RODAPÉ DO MODAL DE PILAR */}
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-amber-300/60 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPillarFilter(pillarObj.id);
+                        setPillarDetailModalId(null);
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-white/90 dark:bg-slate-800 border border-amber-300/80 dark:border-slate-700 text-slate-900 dark:text-slate-200 font-extrabold text-xs transition active:scale-95"
+                    >
+                      Filtrar lista abaixo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetPillar = pillarObj.id;
+                        setPillarDetailModalId(null);
+                        if (typeof onOpenAddForPillar === 'function') onOpenAddForPillar(targetPillar);
+                        else onOpenAdd();
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-[#81D41A] dark:bg-emerald-500 text-slate-950 font-black text-xs shadow-sm flex items-center justify-center gap-1 transition active:scale-95"
+                    >
+                      <Icon name="Plus" className="w-3.5 h-3.5" />
+                      <span>Novo gasto aqui</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* MODAL DE AJUSTE / ISENÇÃO DA MENSALIDADE DO CARTÃO NO MÊS */}
+          {feeEditModal && (
+            <div
+              onClick={() => setFeeEditModal(null)}
+              className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900 dark:text-white">
+                      Mensalidade • {feeEditModal.cardId}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {MONTHS[monthIndex]}/{year} • Controle livre por mês ou isenção
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFeeEditModal(null)}
+                    className="p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 text-slate-700 dark:text-slate-400"
+                  >
+                    <Icon name="X" className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsedVal = parseMaskedBRL(feeEditValue);
+                    if (onSetCardFeeOverride) {
+                      onSetCardFeeOverride(year, monthIndex, feeEditModal.cardId, parsedVal);
+                    }
+                    setFeeEditModal(null);
+                  }}
+                  className="space-y-3"
+                >
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Valor da mensalidade em {MONTHS[monthIndex]}/{year} (R$)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoFocus
+                      value={feeEditValue}
+                      onChange={(e) => setFeeEditValue(formatCurrencyInputFromDigits(e.target.value))}
+                      placeholder="0,00 (Isento)"
+                      className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-base font-black text-slate-950 dark:text-white"
+                    />
+                    <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-1">
+                      Deixe em <strong>0,00</strong> ou toque em <strong>Isentar neste mês</strong> se conseguiu isenção nesta fatura.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onSetCardFeeOverride) {
+                          onSetCardFeeOverride(year, monthIndex, feeEditModal.cardId, 0);
+                        }
+                        setFeeEditModal(null);
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-[#81D41A]/35 dark:bg-emerald-500/20 border border-lime-600/40 dark:border-emerald-500/30 text-slate-950 dark:text-emerald-300 font-extrabold text-xs transition active:scale-95"
+                    >
+                      Isentar neste mês
+                    </button>
+                    <button
+                      type="submit"
+                      className="py-2.5 px-3 rounded-xl bg-[#81D41A] dark:bg-emerald-500 text-slate-950 font-black text-xs shadow-sm transition active:scale-95"
+                    >
+                      Salvar neste mês
+                    </button>
+                  </div>
+
+                  <div className="pt-2 border-t border-amber-300/60 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+                    {feeEditModal.hasOverride && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onSetCardFeeOverride) {
+                            onSetCardFeeOverride(year, monthIndex, feeEditModal.cardId, null);
+                          }
+                          setFeeEditModal(null);
+                        }}
+                        className="text-[11px] font-bold text-slate-600 dark:text-slate-400 underline"
+                      >
+                        Voltar ao padrão ({formatBRL(feeEditModal.defaultFee)})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeeEditModal(null);
+                        onOpenCardSettings();
+                      }}
+                      className="text-[11px] font-extrabold text-[#285280] dark:text-sky-400 underline ml-auto"
+                    >
+                      Configurar padrão (todos os meses)
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -10068,11 +10558,13 @@
                           <div className="space-y-1">
                             <p className="text-slate-600 dark:text-slate-400 font-bold">Vendas Realizadas:</p>
                             {(asset.sales || []).map((s) => (
-                              <div key={s.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFD7D7]/60 dark:bg-slate-900 gap-2">
+                              <div key={s.id} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FFF5CE] dark:bg-slate-900">
                                 <span className="text-slate-700 dark:text-slate-400">{s.date}</span>
-                                <span className="text-slate-900 dark:text-slate-200 font-bold">{s.quantity} × {formatBRL(s.sellPrice)}</span>
-                                <span className={`font-black ${s.realizedProfit >= 0 ? 'text-[#007a24] dark:text-emerald-400' : 'text-[#FF0000] dark:text-rose-400'}`}>
-                                  {s.realizedProfit >= 0 ? '+' : ''}{formatBRL(s.realizedProfit)}
+                                <span className="text-slate-900 dark:text-slate-200 font-bold">
+                                  {s.quantity} × {formatBRL(s.sellPrice)}
+                                </span>
+                                <span className={`font-extrabold ${(Number(s.realizedProfit) || 0) >= 0 ? 'text-[#007a24] dark:text-emerald-400' : 'text-[#FF0000] dark:text-rose-400'}`}>
+                                  {(Number(s.realizedProfit) || 0) >= 0 ? '+' : ''}{formatBRL(s.realizedProfit)}
                                 </span>
                               </div>
                             ))}
@@ -10082,7 +10574,7 @@
                     )}
                   </div>
                 );
-              });
+                });
               })()}
             </div>
           </section>
@@ -10171,8 +10663,8 @@
               </span>
             </div>
 
-            {/* TAXAS AO VIVO DO TESOURO DIRETO (EXIBIDO AO EXPANDIR) */}
-            {rfTitlesExpanded && Array.isArray(rfRates.tesouroQuotes) && rfRates.tesouroQuotes.length > 0 && (
+            {/* TAXAS AO VIVO DO TESOURO DIRETO (QUANDO SINCRONIZADO) */}
+            {Array.isArray(rfRates.tesouroQuotes) && rfRates.tesouroQuotes.length > 0 && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-600 dark:text-slate-400 px-0.5">
                   <span>Taxas Hoje no Tesouro Direto (toque para cadastrar título):</span>
@@ -10283,7 +10775,6 @@
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-bold">Líquido (pós-IR)</p>
                   <p className="text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-400 mt-0.5">
                     {formatBRL(rfTitlesNetTotal)}
                   </p>
@@ -12587,7 +13078,9 @@
       const [year, setYear] = useState(initialData?.year ?? defaultYear);
       const [month, setMonth] = useState(initialData?.month ?? defaultMonth);
       const [day, setDay] = useState(initialData?.day ?? new Date().getDate());
-      const [amount, setAmount] = useState(initialData ? numberToMaskedBRL(initialData.amount) : '');
+      const [amount, setAmount] = useState(
+        initialData && Number(initialData.amount) > 0 ? numberToMaskedBRL(initialData.amount) : ''
+      );
       const [description, setDescription] = useState(initialData?.description || '');
       const [category, setCategory] = useState(
         initialData?.category || (type === 'expense' ? 'Prazeres' : 'Salário líquido')
@@ -13886,6 +14379,7 @@
       const [newPin, setNewPin] = useState('');
       const [confirmPin, setConfirmPin] = useState('');
       const [hint, setHint] = useState(pinConfig.hint || '');
+      const [requireOnOpen, setRequireOnOpen] = useState(pinConfig.requireOnOpen !== false);
       const [autoLockOnHide, setAutoLockOnHide] = useState(pinConfig.autoLockOnHide ?? true);
       const [showChangeForm, setShowChangeForm] = useState(false);
 
@@ -13904,6 +14398,7 @@
         onUpdateConfig({
           enabled: true,
           pinHash: hashPinCode(newPin),
+          requireOnOpen,
           autoLockOnHide,
           hint: hint.trim()
         });
@@ -13929,6 +14424,7 @@
           ...pinConfig,
           enabled: true,
           pinHash: hashPinCode(newPin),
+          requireOnOpen,
           autoLockOnHide,
           hint: hint.trim()
         });
@@ -13937,18 +14433,15 @@
       };
 
       const handleDisablePin = () => {
-        if (currentPin.length !== 4 || hashPinCode(currentPin) !== pinConfig.pinHash) {
-          triggerToast('Digite seu PIN atual (4 dígitos) antes de desativar.', 'error');
-          return;
-        }
         requestConfirm({
-          title: 'Desativar bloqueio por PIN?',
-          message: 'O aplicativo voltará a abrir diretamente sem pedir senha de 4 dígitos.',
-          confirmLabel: 'Sim, desativar PIN',
+          title: 'Não usar mais senha no app?',
+          message: 'O bloqueio por PIN será removido e o aplicativo voltará a abrir diretamente sem pedir senha.',
+          detail: 'Você poderá ativar uma senha novamente a qualquer momento tocando no cadeado no topo do app.',
+          confirmLabel: 'Sim, remover senha',
           tone: 'warning',
           onConfirm: () => {
             onUpdateConfig({ ...DEFAULT_PIN_CONFIG });
-            triggerToast('Bloqueio por PIN desativado.', 'info');
+            triggerToast('Senha desativada! O app abrirá sem pedir PIN.', 'info');
             onClose();
           }
         });
@@ -14035,6 +14528,19 @@
 
                 <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 cursor-pointer">
                   <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-slate-200">Pedir senha ao abrir o app</p>
+                    <p className="text-[10px] text-slate-600 dark:text-slate-400">Se desmarcar, o app abre direto e só trava quando você tocar em Travar Agora</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={requireOnOpen}
+                    onChange={(e) => setRequireOnOpen(e.target.checked)}
+                    className="w-4 h-4 accent-[#00A933]"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 cursor-pointer">
+                  <div>
                     <p className="text-xs font-extrabold text-slate-900 dark:text-slate-200">Bloquear ao minimizar / trocar de app</p>
                     <p className="text-[10px] text-slate-600 dark:text-slate-400">Trava automaticamente após 15s fora do app</p>
                   </div>
@@ -14066,6 +14572,29 @@
 
                 <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 cursor-pointer">
                   <div>
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-slate-200">Pedir senha sempre ao abrir o app</p>
+                    <p className="text-[10px] text-slate-600 dark:text-slate-400">Desative para abrir direto sem digitar senha toda vez (mantém o PIN salvo para travar quando quiser)</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={requireOnOpen}
+                    onChange={(e) => {
+                      const nextVal = e.target.checked;
+                      setRequireOnOpen(nextVal);
+                      onUpdateConfig({ ...pinConfig, requireOnOpen: nextVal });
+                      triggerToast(
+                        nextVal
+                          ? 'O app voltará a pedir PIN ao abrir.'
+                          : 'Modo sem senha ao abrir ativado! Use Travar Agora só quando quiser.',
+                        'info'
+                      );
+                    }}
+                    className="w-4 h-4 accent-[#00A933] shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 cursor-pointer">
+                  <div>
                     <p className="text-xs font-extrabold text-slate-900 dark:text-slate-200">Bloquear ao minimizar / trocar de app</p>
                     <p className="text-[10px] text-slate-600 dark:text-slate-400">Trava automaticamente após 15s fora do app</p>
                   </div>
@@ -14078,28 +14607,45 @@
                       onUpdateConfig({ ...pinConfig, autoLockOnHide: nextVal });
                       triggerToast(nextVal ? 'Auto-bloqueio ativado!' : 'Auto-bloqueio desativado.', 'info');
                     }}
-                    className="w-4 h-4 accent-[#00A933]"
+                    className="w-4 h-4 accent-[#00A933] shrink-0"
                   />
                 </label>
 
-                <div className="p-3.5 rounded-2xl bg-white/85 dark:bg-slate-950/75 border border-amber-300/80 dark:border-slate-800 space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-400 mb-1">
-                      Digite seu PIN atual para alterar ou desativar
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={currentPin}
-                      onChange={(e) => setCurrentPin(onlyFourDigits(e.target.value))}
-                      placeholder="••••"
-                      className="w-full px-3 py-2 rounded-xl bg-[#FFF5CE]/60 dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-center text-base font-black tracking-[0.5em] text-slate-950 dark:text-white"
-                    />
-                  </div>
+                <button
+                  type="button"
+                  onClick={handleDisablePin}
+                  className="w-full py-3 rounded-2xl bg-[#FFD7D7] hover:bg-rose-200 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 border border-rose-300/80 dark:border-rose-500/30 text-[#8B0000] dark:text-rose-300 font-black text-xs flex items-center justify-center gap-2 transition active:scale-[0.98]"
+                >
+                  <Icon name="Unlock" className="w-4 h-4" />
+                  <span>Não usar mais senha (Desativar PIN)</span>
+                </button>
 
-                  {showChangeForm ? (
-                    <form onSubmit={handleChangePin} className="space-y-2.5 pt-1 border-t border-amber-300/60 dark:border-slate-800">
+                <div className="p-3.5 rounded-2xl bg-white/85 dark:bg-slate-950/75 border border-amber-300/80 dark:border-slate-800 space-y-3">
+                  {!showChangeForm ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowChangeForm(true)}
+                      className="w-full py-2.5 rounded-xl bg-[#729FCF]/40 dark:bg-slate-800 text-slate-950 dark:text-sky-300 text-xs font-extrabold"
+                    >
+                      Alterar PIN (4 dígitos)
+                    </button>
+                  ) : (
+                    <form onSubmit={handleChangePin} className="space-y-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-400 mb-1">
+                          PIN atual (4 dígitos)
+                        </label>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={4}
+                          required
+                          value={currentPin}
+                          onChange={(e) => setCurrentPin(onlyFourDigits(e.target.value))}
+                          placeholder="••••"
+                          className="w-full px-3 py-2 rounded-xl bg-[#FFF5CE]/60 dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-center text-base font-black tracking-[0.5em] text-slate-950 dark:text-white"
+                        />
+                      </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="block text-[10px] font-bold text-slate-700 dark:text-slate-400 mb-1">Novo PIN</label>
@@ -14151,23 +14697,6 @@
                         </button>
                       </div>
                     </form>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowChangeForm(true)}
-                        className="py-2.5 rounded-xl bg-[#729FCF]/40 dark:bg-slate-800 text-slate-950 dark:text-sky-300 text-xs font-extrabold"
-                      >
-                        Alterar PIN
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDisablePin}
-                        className="py-2.5 rounded-xl bg-[#FFD7D7] dark:bg-rose-500/15 text-[#8B0000] dark:text-rose-300 text-xs font-extrabold"
-                      >
-                        Desativar PIN
-                      </button>
-                    </div>
                   )}
                 </div>
               </div>
