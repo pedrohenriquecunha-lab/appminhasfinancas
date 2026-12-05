@@ -1,4 +1,4 @@
-const APP_CACHE = 'financas-pwa-v8';
+const APP_CACHE = 'financas-pwa-v11';
 const CDN_CACHE = 'financas-cdn-v2';
 const ACTIVE_CACHES = [APP_CACHE, CDN_CACHE];
 
@@ -6,7 +6,9 @@ const ACTIVE_CACHES = [APP_CACHE, CDN_CACHE];
 const APP_SHELL_URLS = [
   './',
   './index.html',
-  './index.html.html',
+  './app-data.js',
+  './app-services.js',
+  './app-logic.js',
   './manifest.json',
   './icon.svg',
   './icon-192.png',
@@ -130,12 +132,13 @@ self.addEventListener('fetch', (event) => {
   if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') return;
   if (isLiveApiRequest(urlObj)) return;
 
-  // 1) Navegação HTML / index.html: Network-First com fallback para o cache offline
-  const isHtmlDoc =
+  // 1) Navegação HTML e módulos JS locais do app: Network-First com fallback para o cache offline
+  const isAppCoreFile =
     req.mode === 'navigate' ||
-    (urlObj.origin === self.location.origin && /\.html?$/i.test(urlObj.pathname));
+    (urlObj.origin === self.location.origin &&
+      (/\.(html?|js)$/i.test(urlObj.pathname) && !/\/sw\.js$/i.test(urlObj.pathname)));
 
-  if (isHtmlDoc) {
+  if (isAppCoreFile) {
     event.respondWith(
       fetch(req)
         .then((networkRes) => {
@@ -149,11 +152,13 @@ self.addEventListener('fetch', (event) => {
           const cache = await caches.open(APP_CACHE);
           const cachedExact = await cache.match(req);
           if (cachedExact) return cachedExact;
-          const cachedIndex =
-            (await cache.match('./')) ||
-            (await cache.match('./index.html')) ||
-            (await cache.match('./index.html.html'));
-          return cachedIndex || new Response('Offline — conecte-se para carregar o app pela primeira vez.', { status: 503 });
+          if (req.mode === 'navigate' || /\.html?$/i.test(urlObj.pathname)) {
+            const cachedIndex =
+              (await cache.match('./')) ||
+              (await cache.match('./index.html'));
+            if (cachedIndex) return cachedIndex;
+          }
+          return new Response('Offline — conecte-se para carregar o app pela primeira vez.', { status: 503 });
         })
     );
     return;
