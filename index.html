@@ -234,7 +234,7 @@ function App() {
     swUpdateDismissed, setSwUpdateDismissed, isOnline, handleApplySwUpdate, handleInstallPwa, confirmDialog, setConfirmDialog, toast,
     setToast, fileInputRef, requestConfirm, triggerToast, availableYears, handleAddPrevYear, handleAddNextYear, handleRemoveYear,
     monthTransactions, monthSummary, filteredMonthTransactions, installmentSummary, annualData, multiYearSummary, handleSaveTransaction, handleDeleteTransaction,
-    handleCloneFixedCosts, handleExportJSON, handleExportCSV, handleImportJSON, handleSetCardFeeOverride, handleToggleInvoicePaid, handleConfirmInvoicePayment, handleResetToSpreadsheet
+    handleCloneFixedCosts, buildBackupJsonString, handleExportJSON, handleExportCSV, handleImportJsonText, handleImportJSON, handleSetCardFeeOverride, handleToggleInvoicePaid, handleConfirmInvoicePayment, handleResetToSpreadsheet
   } = useAppController();
 
   if (pinConfig.enabled && pinConfig.pinHash && isLocked) {
@@ -610,6 +610,8 @@ function App() {
             onAddTransaction={handleSaveTransaction}
             onExportJSON={handleExportJSON}
             onExportCSV={handleExportCSV}
+            onGetBackupJsonText={buildBackupJsonString}
+            onImportJsonText={handleImportJsonText}
             onOpenExecutive={() => setShowExecutiveModal(true)}
             onOpenPinSettings={() => setShowPinSettingsModal(true)}
             privacyMode={privacyMode}
@@ -625,7 +627,7 @@ function App() {
         )}
       </main>
 
-      <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
+      <input ref={fileInputRef} type="file" accept=".json,.txt,application/json,text/plain" onChange={handleImportJSON} className="hidden" />
 
       {/* BARRA INFERIOR FIXA (ALINHADA NO EIXO E COM FOLGA PARA A BARRA DE NAVEGAÇÃO DO CELULAR) */}
       <nav className="app-shell-nonprint fixed bottom-0 inset-x-0 z-40 bg-[#FFFFD7]/95 dark:bg-slate-950/95 backdrop-blur-xl border-t border-amber-300/80 dark:border-slate-800/90 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.4)] pb-safe-nav">
@@ -2446,16 +2448,19 @@ function WealthAndBackupView(props) {
   loans, setLoans, goals, setGoals, annualData, multiYearSummary,
   monthIncome = 0, libFinTargetPct = 25,
   selectedYear, selectedMonth, onAddTransaction,
-  onExportJSON, onExportCSV, onOpenExecutive, onOpenPinSettings, pinEnabled = false, privacyMode = false,
+  onExportJSON, onExportCSV, onGetBackupJsonText, onImportJsonText, onOpenExecutive, onOpenPinSettings, pinEnabled = false, privacyMode = false,
   isOnline = true, canInstallPwa = false, onInstallPwa,
   onTriggerImport, onReset, requestConfirm, triggerToast
   } = props;
+  const [showTextBackupModal, setShowTextBackupModal] = useState(false);
+  const [textBackupTab, setTextBackupTab] = useState('copy');
+  const [pasteBackupInput, setPasteBackupInput] = useState('');
   const {
     editingInv, setEditingInv, invForm, setInvForm, isSyncingB3, syncProgress, showB3ApiModal, setShowB3ApiModal,
     brapiTokenInput, setBrapiTokenInput, hasBrapiToken, isTestingB3Api, b3TestResult, setB3TestResult, b3OfflineReport, setB3OfflineReport,
     showBuyModal, setShowBuyModal, buyTicker, setBuyTicker, buyClass, setBuyClass, buyQty, setBuyQty,
     buyPrice, setBuyPrice, buyDY, setBuyDY, buyAlsoExpense, setBuyAlsoExpense, buyAccount, setBuyAccount,
-    buyMonth, setBuyMonth, buyYear, buyDay, setBuyDay, selectedAssetModalId, setSelectedAssetModalId, sellModalAsset,
+    buyMonth, setBuyMonth, buyYear, buyDay, setBuyDay, selectedAssetModalId, setSelectedAssetModalId, selectedRebalanceAssetId, setSelectedRebalanceAssetId, sellModalAsset,
     setSellModalAsset, sellQty, setSellQty, sellPrice, setSellPrice, sellDate, setSellDate, sellAlsoIncome,
     setSellAlsoIncome, sellAccount, setSellAccount, sellCategory, setSellCategory, sellMonth, setSellMonth, sellYear,
     sellDay, setSellDay, evalModalAsset, setEvalModalAsset, evalAnswers, setEvalAnswers, evalLastUpdated, isPullingEvalB3,
@@ -2474,7 +2479,7 @@ function WealthAndBackupView(props) {
     setRfIndexer, rfRateValue, setRfRateValue, rfInvested, setRfInvested, rfManualCurr, setRfManualCurr, rfStartDate,
     setRfStartDate, rfMaturityDate, setRfMaturityDate, rfTaxExempt, setRfTaxExempt, editingMilestones, setEditingMilestones, newMilestoneInput,
     setNewMilestoneInput, wealthSubTab, setWealthSubTab, assetViewFilter, setAssetViewFilter, provExpanded, setProvExpanded, rfTitlesExpanded,
-    setRfTitlesExpanded, handleToggleAllocationClass, syncB3Auto, syncRFAuto, effectiveVariableIncome, effectiveFixedIncome, b3VariableTotal, b3FixedTotal,
+    setRfTitlesExpanded, showAllocationConfigModal, setShowAllocationConfigModal, customClassTargets, handleToggleAllocationClass, handleUpdateClassTargetPct, handleResetClassTargets, handleToggleAssetInRebalance, syncB3Auto, syncRFAuto, effectiveVariableIncome, effectiveFixedIncome, b3VariableTotal, b3FixedTotal,
     rfTitlesCurrentTotal, rfTitlesNetTotal, rfTitlesInvestedTotal, rfTitlesMonthlyYield, totalInvestedAportes, totalCurrentPortfolio, portfolioGain, wealthMilestoneStats,
     handleAddWealthMilestone, handleRemoveWealthMilestone, handleResetWealthMilestones, evaluatedRfTitles, assetsSummary, goalsSummary, loanStats, wealthEvolutionSeries,
     openDividendModal, handleConfirmDividendIncome, openProvisionModalFor, handleProvPerShareChange, handleSaveProvisionedDividend, handleDeleteProvisionedDividend, handleReceiveProvisionedDividend, handleSyncProvisionedDividends,
@@ -4443,7 +4448,7 @@ function WealthAndBackupView(props) {
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Onde Aportar? (Rebalanceamento)</h3>
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Onde Aportar?</h3>
                 <button
                   type="button"
                   onClick={() => setShowScoreGuideModal(true)}
@@ -4455,90 +4460,74 @@ function WealthAndBackupView(props) {
                 </button>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Metas das 7 classes (100%) • Nota (-11 a +11) dentro de cada classe
+                Comparação Hoje vs Alvo por classe • Nota manual por ativo
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setRadarTicker('');
-              setRadarClass('Ações Nacionais');
-              setRadarPrice('');
-              setRadarAnswers({});
-              setRadarLookupInfo(null);
-              setShowRadarModal(true);
-            }}
-            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[#55308D] text-white dark:bg-violet-500 dark:text-slate-950 font-extrabold text-xs transition active:scale-95"
-          >
-            <Icon name="Plus" className="w-3.5 h-3.5" />
-            <span>Estudar Nova Ação</span>
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowAllocationConfigModal(true)}
+              className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 border border-amber-300/80 dark:border-slate-700 text-slate-900 dark:text-sky-300 font-extrabold text-xs transition active:scale-95"
+              title="Configurar classes, ativos e porcentagens desejadas"
+            >
+              <Icon name="SlidersHorizontal" className="w-3.5 h-3.5" />
+              <span>Metas (%)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRadarTicker('');
+                setRadarClass('Ações Nacionais');
+                setRadarPrice('');
+                setRadarAnswers({});
+                setRadarLookupInfo(null);
+                setShowRadarModal(true);
+              }}
+              className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[#55308D] text-white dark:bg-violet-500 dark:text-slate-950 font-extrabold text-xs transition active:scale-95"
+            >
+              <Icon name="Plus" className="w-3.5 h-3.5" />
+              <span>Estudar Nova Ação</span>
+            </button>
+          </div>
         </div>
 
-        {/* VALOR DO APORTE DO MÊS + MODO DE PESO */}
+        {/* VALOR DO APORTE DO MÊS (COM REFERÊNCIA EXATA DA RECEITA DO MÊS) */}
         <div className="p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 space-y-2.5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex-1">
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] font-extrabold text-slate-800 dark:text-slate-300">
-                  Quanto você vai investir neste mês? (R$)
-                </label>
-                {monthIncome > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRebalanceBudget(
-                        numberToMaskedBRL(Number(((monthIncome * libFinTargetPct) / 100).toFixed(2)))
-                      )
-                    }
-                    className="text-[10px] font-extrabold text-[#007a24] dark:text-emerald-400 underline"
-                  >
-                    Usar {libFinTargetPct}% da receita ({formatCompactBRL((monthIncome * libFinTargetPct) / 100)})
-                  </button>
-                )}
-              </div>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={privacyMode ? '•••••' : rebalanceBudget}
-                readOnly={privacyMode}
-                onChange={(e) => { if (!privacyMode) setRebalanceBudget(formatCurrencyInputFromDigits(e.target.value)); }}
-                placeholder="0,00"
-                className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-base font-black text-slate-950 dark:text-white"
-              />
-            </div>
-
-            <div className="flex flex-col gap-1 shrink-0">
-              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">Peso dos Ativos na Classe</span>
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1 rounded-xl border border-amber-300/80 dark:border-slate-800">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-[11px] font-extrabold text-slate-800 dark:text-slate-300">
+                Quanto você vai investir neste mês? (R$)
+              </label>
+              {monthIncome > 0 && (
                 <button
                   type="button"
-                  onClick={() => setRebalanceMode('auto')}
-                  title="Peso automático conforme nota fundamentalista"
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${
-                    rebalanceMode === 'auto'
-                      ? 'bg-[#00A933] text-white dark:bg-emerald-500 dark:text-slate-950'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
+                  onClick={() =>
+                    setRebalanceBudget(
+                      numberToMaskedBRL(Number(((monthIncome * libFinTargetPct) / 100).toFixed(2)))
+                    )
+                  }
+                  className="text-[10.5px] font-extrabold text-[#007a24] dark:text-emerald-400 underline text-right"
                 >
-                  Auto
+                  Usar {libFinTargetPct}% de {MONTHS[selectedMonth]} ({formatBRL((monthIncome * libFinTargetPct) / 100)})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setRebalanceMode('manual')}
-                  title="Definir peso manual por ativo dentro da classe"
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${
-                    rebalanceMode === 'manual'
-                      ? 'bg-[#FF8000] text-white dark:bg-amber-500 dark:text-slate-950'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Manual
-                </button>
-              </div>
+              )}
             </div>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={privacyMode ? '•••••' : rebalanceBudget}
+              readOnly={privacyMode}
+              onChange={(e) => { if (!privacyMode) setRebalanceBudget(formatCurrencyInputFromDigits(e.target.value)); }}
+              placeholder="0,00"
+              className="w-full px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-base font-black text-slate-950 dark:text-white"
+            />
+            {monthIncome > 0 && (
+              <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                Ref. ({libFinTargetPct}%): Receita de <strong className="text-slate-800 dark:text-slate-200">{MONTHS[selectedMonth]}/{selectedYear}</strong> ({formatBRL(monthIncome)})
+              </p>
+            )}
           </div>
 
           <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-amber-300/60 dark:border-slate-800 text-slate-700 dark:text-slate-300 flex-wrap gap-2">
@@ -4551,234 +4540,652 @@ function WealthAndBackupView(props) {
           </div>
         </div>
 
-        {/* SUGESTÃO DE APORTE POR CLASSE ALVO (CLASSES ATIVAS = 100% REDISTRIBUÍDO) */}
-        <div className="p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/75 border border-amber-300/80 dark:border-slate-800 space-y-2">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-[11px] font-extrabold text-slate-900 dark:text-white">
-              Alocação Alvo ({rebalancePlan.activeClassesCount} classes ativas • 100%)
-            </span>
-            <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400">
-              Base ativa: {formatCompactBRL(rebalancePlan.activeCurrentVal)}
-            </span>
-          </div>
+        {/* GRÁFICO COMPARATIVO: HOJE VS ALVO POR CLASSE (100% REDISTRIBUÍDO) */}
+        {(() => {
+          const activeClasses = rebalancePlan.classPlan.filter((cls) => cls.isActive);
+          const maxScalePct = Math.max(
+            40,
+            ...activeClasses.map((c) => Math.max(Number(c.currentPct) || 0, Number(c.targetPct) || 0))
+          );
 
-          <div className="space-y-1.5">
-            {rebalancePlan.classPlan
-              .filter((cls) => cls.isActive)
-              .map((cls) => {
-                const isUnder = cls.suggestedBudget >= 1;
-                const barPct = cls.targetPct > 0 ? Math.min(100, (cls.currentPct / cls.targetPct) * 100) : 0;
-                const isOver = cls.currentPct > cls.targetPct + 0.5;
-                const targetLabel = Number.isInteger(Number(cls.targetPct.toFixed(1)))
-                  ? `${cls.targetPct.toFixed(0)}%`
-                  : `${cls.targetPct.toFixed(1).replace('.', ',')}%`;
-                return (
-                  <div
-                    key={cls.id}
-                    className={`px-2.5 py-2 rounded-xl border transition space-y-1 ${
-                      isUnder
-                        ? 'bg-white/95 dark:bg-slate-900 border-[#00A933]/40 dark:border-emerald-500/30'
-                        : 'bg-white/60 dark:bg-slate-900/50 border-amber-300/60 dark:border-slate-800'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: cls.color }} />
-                        <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                          {cls.id}
-                        </span>
-                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-[#FFF5CE] dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
-                          Alvo {targetLabel}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {isUnder ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#81D41A] dark:bg-emerald-500/20 text-slate-950 dark:text-emerald-300 font-black text-[11px]">
-                            Aportar {formatBRL(cls.suggestedBudget)}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400">
-                            {isOver ? 'Acima do alvo' : 'No alvo'}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleToggleAllocationClass(cls.id)}
-                          title={`Desativar ${cls.id} (redistribui 100% entre as demais classes)`}
-                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition"
-                        >
-                          <Icon name="X" className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
+          return (
+            <div className="p-3.5 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/75 border border-amber-300/80 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    Hoje vs Alvo ({rebalancePlan.activeClassesCount} classes • 100%)
+                  </span>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                    Compare a fatia atual com o marcador vertical do alvo
+                  </p>
+                </div>
+                <span className="text-[10px] font-extrabold px-2 py-1 rounded-lg bg-white/85 dark:bg-slate-900 border border-amber-300/70 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+                  Base: {formatCompactBRL(rebalancePlan.activeCurrentVal)}
+                </span>
+              </div>
 
-                    <div className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-400">
-                      <div className="flex-1 h-1.5 rounded-full bg-amber-200/80 dark:bg-slate-800 overflow-hidden">
+              {/* VISÃO GERAL EM 2 BARRAS EMPILHADAS (100% HOJE VS 100% ALVO) */}
+              <div className="p-2.5 rounded-xl bg-white/85 dark:bg-slate-900/90 border border-amber-300/60 dark:border-slate-800 space-y-2">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-700 dark:text-slate-300">
+                    <span>Sua carteira HOJE</span>
+                    <span className="text-slate-500 dark:text-slate-400">100%</span>
+                  </div>
+                  <div className="h-3.5 w-full rounded-lg overflow-hidden flex bg-amber-100 dark:bg-slate-800">
+                    {activeClasses.map((cls) =>
+                      cls.currentPct > 0.3 ? (
                         <div
-                          className="h-full rounded-full transition-all"
+                          key={`now-${cls.id}`}
+                          style={{ width: `${cls.currentPct}%`, backgroundColor: cls.color }}
+                          title={`${cls.id}: ${cls.currentPct.toFixed(1)}% hoje`}
+                          className="h-full border-r border-white/40 dark:border-slate-950/40 last:border-r-0 transition-all duration-300"
+                        />
+                      ) : null
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-700 dark:text-slate-300">
+                    <span>Carteira IDEAL (Alvo)</span>
+                    <span className="text-slate-500 dark:text-slate-400">100%</span>
+                  </div>
+                  <div className="h-3.5 w-full rounded-lg overflow-hidden flex bg-amber-100 dark:bg-slate-800 opacity-90">
+                    {activeClasses.map((cls) => (
+                      <div
+                        key={`tgt-${cls.id}`}
+                        style={{ width: `${cls.targetPct}%`, backgroundColor: cls.color }}
+                        title={`${cls.id}: alvo ${cls.targetPct.toFixed(1)}%`}
+                        className="h-full border-r border-white/40 dark:border-slate-950/40 last:border-r-0 transition-all duration-300"
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* BARRAS COMPARATIVAS POR CLASSE COM MARCADOR DO ALVO NA MESMA ESCALA */}
+              <div className="space-y-2">
+                {activeClasses.map((cls) => {
+                  const isUnder = cls.suggestedBudget >= 1;
+                  const diffPp = cls.currentPct - cls.targetPct;
+                  const isOver = diffPp > 0.5;
+                  const isMissing = diffPp < -0.5;
+                  const currentWidth = Math.min(100, (cls.currentPct / maxScalePct) * 100);
+                  const targetLeft = Math.min(98, Math.max(2, (cls.targetPct / maxScalePct) * 100));
+                  const targetLabel = Number.isInteger(Number(cls.targetPct.toFixed(1)))
+                    ? `${cls.targetPct.toFixed(0)}%`
+                    : `${cls.targetPct.toFixed(1).replace('.', ',')}%`;
+
+                  return (
+                    <div
+                      key={cls.id}
+                      className={`p-2.5 rounded-xl border transition space-y-2 ${
+                        isUnder
+                          ? 'bg-white/95 dark:bg-slate-900 border-[#00A933]/45 dark:border-emerald-500/35'
+                          : 'bg-white/70 dark:bg-slate-900/60 border-amber-300/60 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: cls.color }} />
+                          <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {cls.id}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isUnder ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#81D41A] dark:bg-emerald-500/20 text-slate-950 dark:text-emerald-300 font-black text-[11px]">
+                              + Aportar {formatBRL(cls.suggestedBudget)}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
+                                isOver
+                                  ? 'bg-[#FF8000]/15 text-[#b45309] dark:bg-amber-500/20 dark:text-amber-300'
+                                  : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {isOver ? `+${diffPp.toFixed(1).replace('.', ',')}% acima` : 'No alvo ✓'}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAllocationClass(cls.id)}
+                            title={`Ocultar ${cls.id} (redistribui 100% entre as demais classes)`}
+                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition"
+                          >
+                            <Icon name="X" className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* BARRA EM ESCALA REAL + LINHA VERTICAL DO ALVO */}
+                      <div className="relative h-3 rounded-full bg-amber-100/90 dark:bg-slate-800 overflow-visible">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
                           style={{
-                            width: `${Math.max(cls.currentValue > 0 ? 4 : 0, barPct)}%`,
-                            backgroundColor: isOver ? '#FF8000' : cls.color
+                            width: `${cls.currentPct > 0 ? Math.max(3, currentWidth) : 0}%`,
+                            backgroundColor: cls.color
                           }}
                         />
+                        <div
+                          className="absolute top-[-3px] bottom-[-3px] w-[2.5px] rounded-full bg-slate-900 dark:bg-white shadow-sm"
+                          style={{ left: `${targetLeft}%` }}
+                          title={`Alvo: ${targetLabel}`}
+                        />
                       </div>
-                      <span className="font-bold whitespace-nowrap">
-                        Atual <strong>{cls.currentPct.toFixed(1)}%</strong> ({formatCompactBRL(cls.currentValue)})
-                      </span>
+
+                      <div className="flex items-center justify-between gap-2 text-[10.5px] flex-wrap">
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          Hoje: <strong className="text-slate-950 dark:text-white">{cls.currentPct.toFixed(1).replace('.', ',')}%</strong>{' '}
+                          <span className="text-slate-500 dark:text-slate-400">({formatCompactBRL(cls.currentValue)})</span>
+                        </span>
+                        <div className="flex items-center gap-2 font-bold">
+                          <span className="text-slate-600 dark:text-slate-400">
+                            Alvo: <strong className="text-slate-900 dark:text-white">{targetLabel}</strong>
+                          </span>
+                          {isMissing && (
+                            <span className="text-[#007a24] dark:text-emerald-400 font-black">
+                              (faltam {Math.abs(diffPp).toFixed(1).replace('.', ',')}%)
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-          </div>
+                  );
+                })}
+              </div>
 
-          {rebalancePlan.classPlan.some((c) => !c.isActive) && (
-            <div className="pt-2 border-t border-amber-300/60 dark:border-slate-800 flex items-center gap-1.5 flex-wrap text-[10px]">
-              <span className="font-bold text-slate-600 dark:text-slate-400">
-                Classes ocultas (toque para ativar):
-              </span>
-              {rebalancePlan.classPlan
-                .filter((c) => !c.isActive)
-                .map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => handleToggleAllocationClass(c.id)}
-                    className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-900 border border-amber-300/70 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-extrabold hover:border-[#00A933] transition active:scale-95"
-                  >
-                    + {c.short} ({c.baseTargetPct}%)
-                  </button>
-                ))}
+              {rebalancePlan.classPlan.some((c) => !c.isActive) && (
+                <div className="pt-2 border-t border-amber-300/60 dark:border-slate-800 flex items-center gap-1.5 flex-wrap text-[10px]">
+                  <span className="font-bold text-slate-600 dark:text-slate-400">
+                    Classes ocultas (toque para ativar):
+                  </span>
+                  {rebalancePlan.classPlan
+                    .filter((c) => !c.isActive)
+                    .map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => handleToggleAllocationClass(c.id)}
+                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-900 border border-amber-300/70 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-extrabold hover:border-[#00A933] transition active:scale-95"
+                      >
+                        + {c.short} ({c.baseTargetPct}%)
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          );
+        })()}
 
-        {/* LISTA DE RECOMENDAÇÕES DE COMPRA POR ATIVO */}
+        {/* GRADE DE BLOCOS DE RECOMENDAÇÕES DE COMPRA POR ATIVO */}
         <div className="flex items-center justify-between pt-0.5">
-          <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-300">
-            Detalhamento por Ativo Cadastrado ({rebalancePlan.allocations.length})
-          </span>
+          <div>
+            <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-300">
+              Detalhamento por Ativo Cadastrado ({rebalancePlan.allocations.length})
+            </span>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              Toque em um bloco para ver o plano de aporte, avaliar ou comprar
+            </p>
+          </div>
         </div>
         {rebalancePlan.allocations.length === 0 ? (
           <div className="p-5 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/60 border border-amber-300/70 dark:border-slate-800 text-center text-xs text-slate-600 dark:text-slate-400">
             Cadastre ou estude um ativo e responda às 11 perguntas para ver quantas cotas comprar em cada classe.
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {rebalancePlan.allocations.map((item) => {
               const isBuy = item.suggestedShares > 0;
               const isBad = item.evalInfo.answeredCount > 0 && item.evalInfo.score < 2;
 
               return (
-                <div
+                <button
                   key={item.id}
-                  className={`p-3 rounded-2xl border transition space-y-2 ${
+                  type="button"
+                  onClick={() => setSelectedRebalanceAssetId(item.id)}
+                  className={`text-left p-3 rounded-2xl border shadow-sm flex flex-col justify-between gap-2 transition active:scale-[0.98] ${
                     isBuy
-                      ? 'bg-[#81D41A]/20 dark:bg-emerald-950/25 border-[#00A933]/50 dark:border-emerald-500/30'
+                      ? 'bg-[#81D41A]/20 dark:bg-emerald-950/25 border-[#00A933]/50 dark:border-emerald-500/35 hover:border-[#00A933]'
                       : isBad
-                      ? 'bg-[#FFD7D7]/50 dark:bg-rose-950/15 border-rose-300/60 dark:border-rose-500/20 opacity-85'
-                      : 'bg-white/80 dark:bg-slate-950/70 border-amber-300/70 dark:border-slate-800'
+                      ? 'bg-[#FFD7D7]/45 dark:bg-rose-950/15 border-rose-300/60 dark:border-rose-500/25 opacity-90'
+                      : 'bg-white/90 dark:bg-slate-950/80 border-amber-300/75 dark:border-slate-800 hover:border-[#FF8000]/70 dark:hover:border-emerald-500/40'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-lg bg-[#729FCF] text-slate-950 dark:bg-slate-800 dark:text-sky-300 font-black text-xs">
-                        {item.ticker}
-                      </span>
-                      <span
-                        className="text-[9.5px] font-black px-1.5 py-0.5 rounded-md text-white"
-                        style={{ backgroundColor: item.classColor || '#285280' }}
-                      >
-                        {item.classShort} ({item.classTargetPct}%)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => openEvalModalFor(item)}
-                        className={`text-[10px] px-2 py-0.5 rounded-md font-extrabold ${item.evalInfo.badgeClass}`}
-                      >
-                        {item.evalInfo.answeredCount > 0
-                          ? `${item.evalInfo.score >= 0 ? '+' : ''}${item.evalInfo.score} pts (${item.evalInfo.tier})`
-                          : 'Responder 11 perguntas'}
-                      </button>
-                      {item.qty === 0 && (
-                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-[#FFFF00] text-slate-950">
-                          Nova
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-end gap-1.5">
-                      {isBuy ? (
-                        <button
-                          type="button"
-                          onClick={() => openBuyModalFor(item, item.suggestedShares, item.currPrice)}
-                          title="Abrir modal de compra já preenchido com ticker, quantidade sugerida e cotação"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#81D41A] hover:bg-[#72c015] dark:bg-emerald-500 dark:hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-sm transition active:scale-95"
-                        >
-                          <Icon name="Plus" className="w-3.5 h-3.5 shrink-0" />
-                          <span>Comprar {item.suggestedShares} {item.suggestedShares === 1 ? 'cota' : 'cotas'} ({formatBRL(item.actualSpent)})</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-400">
-                          {isBad
-                            ? 'Nota baixa • Não aportar'
-                            : item.classSuggestedBudget < 1
-                            ? `${item.classShort} acima do alvo`
-                            : item.evalInfo.answeredCount === 0 && rebalanceMode === 'auto'
-                            ? 'Avalie para calcular peso'
-                            : 'Equilibrada / Aguardar'}
-                        </span>
-                      )}
-                      {item.qty === 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAsset(item.id, item.ticker)}
-                          title={`Remover ${item.ticker} do radar de estudo`}
-                          aria-label={`Remover ${item.ticker}`}
-                          className="p-1.5 rounded-xl bg-white/80 dark:bg-slate-900 border border-rose-300/70 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition active:scale-95"
-                        >
-                          <Icon name="Trash2" className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300 pt-1 border-t border-amber-300/40 dark:border-slate-800/70 gap-2 flex-wrap">
-                    <span>
-                      Atual: <strong>{item.currentPct.toFixed(1)}%</strong> ({formatCompactBRL(item.currentValue)})
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="px-2 py-0.5 rounded-lg bg-[#729FCF] text-slate-950 dark:bg-slate-800 dark:text-sky-300 font-black text-xs tracking-tight">
+                      {item.ticker}
                     </span>
-                    {rebalanceMode === 'manual' ? (
-                      <div className="flex items-center gap-1">
-                        <span>Peso na classe:</span>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          value={item.manualTargetPct ?? ''}
-                          onChange={(e) => {
-                            const val = e.target.value === '' ? null : Math.max(0, Number(e.target.value));
-                            setAssets((prev) =>
-                              prev.map((a) => (a.id === item.id ? { ...a, manualTargetPct: val } : a))
-                            );
-                          }}
-                          placeholder="0"
-                          className="w-12 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-right font-black text-xs"
-                        />
-                      </div>
+                    {item.qty === 0 ? (
+                      <span className="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-[#FFFF00] text-slate-950">
+                        Nova
+                      </span>
                     ) : (
-                      <span>
-                        Alvo global: <strong>{item.targetPct.toFixed(1)}%</strong>
+                      <span className={`text-[9.5px] font-black px-1.5 py-0.5 rounded-md ${item.evalInfo.badgeClass}`}>
+                        {item.evalInfo.answeredCount > 0
+                          ? `${item.evalInfo.score >= 0 ? '+' : ''}${item.evalInfo.score} pts`
+                          : 'Avaliar'}
                       </span>
                     )}
-                    <span>
-                      Cotação: <strong>{formatBRL(item.currPrice)}</strong>
+                  </div>
+
+                  <div>
+                    {isBuy ? (
+                      <>
+                        <p className="text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-400 leading-tight truncate">
+                          + {item.suggestedShares} {item.suggestedShares === 1 ? 'cota' : 'cotas'}
+                        </p>
+                        <p className="text-[10.5px] font-extrabold text-slate-800 dark:text-slate-200 mt-0.5 truncate">
+                          {formatBRL(item.actualSpent)}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className={`text-xs font-extrabold leading-tight truncate ${
+                          isBad ? 'text-[#c00000] dark:text-rose-400' : 'text-slate-800 dark:text-slate-200'
+                        }`}>
+                          {isBad
+                            ? 'Não aportar'
+                            : item.classSuggestedBudget < 1
+                            ? 'Acima do alvo'
+                            : item.evalInfo.answeredCount === 0 && !(Number(item.manualTargetPct) > 0)
+                            ? 'Sem nota'
+                            : 'Aguardar'}
+                        </p>
+                        <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                          {Number(item.manualTargetPct) > 0
+                            ? `Meta ${item.manualTargetPct}% • ${item.currentPct.toFixed(1)}%`
+                            : `${item.currentPct.toFixed(1)}% → ${item.targetPct.toFixed(1)}%`}
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-amber-300/45 dark:border-slate-800/80 text-[9.5px]">
+                    <span className="inline-flex items-center gap-1 font-extrabold text-slate-600 dark:text-slate-400 truncate">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.classColor || '#285280' }} />
+                      <span className="truncate">{item.classShort}</span>
+                    </span>
+                    <span className="font-extrabold text-[#285280] dark:text-sky-400 shrink-0">
+                      Abrir →
                     </span>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         )}
       </section>
+      )}
+
+      {/* MODAL DE DETALHAMENTO DE APORTE DO ATIVO (AO TOCAR EM UM BLOCO DE ONDE APORTAR?) */}
+      {selectedRebalanceAssetId && (() => {
+        const item = rebalancePlan.allocations.find((a) => a.id === selectedRebalanceAssetId);
+        if (!item) return null;
+        const isBuy = item.suggestedShares > 0;
+        const isBad = item.evalInfo.answeredCount > 0 && item.evalInfo.score < 2;
+        const classTargetLabel = Number.isInteger(Number(item.classTargetPct.toFixed(1)))
+          ? `${item.classTargetPct.toFixed(0)}%`
+          : `${item.classTargetPct.toFixed(1).replace('.', ',')}%`;
+
+        return (
+          <div
+            onClick={() => setSelectedRebalanceAssetId(null)}
+            className="fixed inset-0 z-[45] bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[88vh] overflow-y-auto space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="px-2.5 py-1 rounded-xl bg-[#729FCF] text-slate-950 dark:bg-slate-800 dark:text-sky-300 font-black text-sm">
+                    {item.ticker}
+                  </span>
+                  <span
+                    className="text-[10px] font-black px-2 py-0.5 rounded-lg text-white"
+                    style={{ backgroundColor: item.classColor || '#285280' }}
+                  >
+                    {item.classShort} ({classTargetLabel})
+                  </span>
+                  {item.qty === 0 && (
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-[#FFFF00] text-slate-950">
+                      Nova (Radar)
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRebalanceAssetId(null)}
+                  className="p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 text-slate-700 dark:text-slate-400 shrink-0"
+                >
+                  <Icon name="X" className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* STATUS / SUGESTÃO DE COMPRA */}
+              <div className={`p-3.5 rounded-2xl border space-y-2 ${
+                isBuy
+                  ? 'bg-[#81D41A]/20 dark:bg-emerald-950/30 border-[#00A933]/50 dark:border-emerald-500/35'
+                  : isBad
+                  ? 'bg-[#FFD7D7]/55 dark:bg-rose-950/20 border-rose-300/70 dark:border-rose-500/30'
+                  : 'bg-[#FFF5CE] dark:bg-slate-950/80 border-amber-300/80 dark:border-slate-800'
+              }`}>
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  Recomendação para este mês
+                </p>
+                {isBuy ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-base font-black text-[#007a24] dark:text-emerald-400">
+                        Comprar {item.suggestedShares} {item.suggestedShares === 1 ? 'cota' : 'cotas'}
+                      </span>
+                      <span className="text-sm font-black text-slate-950 dark:text-white">
+                        {formatBRL(item.actualSpent)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openBuyModalFor(item, item.suggestedShares, item.currPrice)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-[#81D41A] hover:bg-[#72c015] dark:bg-emerald-500 dark:hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-sm flex items-center justify-center gap-1.5 transition active:scale-95"
+                    >
+                      <Icon name="Plus" className="w-4 h-4" />
+                      <span>Registrar compra de {item.suggestedShares} {item.suggestedShares === 1 ? 'cota' : 'cotas'}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={`text-xs font-extrabold ${isBad ? 'text-[#c00000] dark:text-rose-300' : 'text-slate-800 dark:text-slate-200'}`}>
+                      {isBad
+                        ? 'Nota baixa • Não aportar'
+                        : item.classSuggestedBudget < 1
+                        ? `${item.classShort} já está acima do alvo`
+                        : item.evalInfo.answeredCount === 0 && !(Number(item.manualTargetPct) > 0)
+                        ? 'Defina uma % ou responda às 11 perguntas para calcular peso'
+                        : 'Posição equilibrada • Aguardar próximo aporte'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openBuyModalFor(item, 1, item.currPrice)}
+                      className="px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-slate-800 border border-amber-300/80 dark:border-slate-700 text-slate-900 dark:text-sky-300 font-extrabold text-[11px] transition active:scale-95"
+                    >
+                      + Comprar mesmo assim
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* MÉTRICAS DO ATIVO NO REBALANCEAMENTO */}
+              <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-white/85 dark:bg-slate-950/80 border border-amber-300/70 dark:border-slate-800 text-center">
+                <div>
+                  <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Atual</p>
+                  <p className="text-xs sm:text-sm font-black text-slate-950 dark:text-white mt-0.5">
+                    {item.currentPct.toFixed(1)}%
+                  </p>
+                  <p className="text-[9.5px] font-semibold text-slate-600 dark:text-slate-400">
+                    {formatCompactBRL(item.currentValue)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Alvo Global</p>
+                  <p className="text-xs sm:text-sm font-black text-[#007a24] dark:text-emerald-400 mt-0.5">
+                    {item.targetPct.toFixed(1)}%
+                  </p>
+                  <p className="text-[9.5px] font-semibold text-slate-600 dark:text-slate-400">
+                    {item.qty} {item.qty === 1 ? 'cota' : 'cotas'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Cotação</p>
+                  <p className="text-xs sm:text-sm font-black text-[#285280] dark:text-sky-400 mt-0.5">
+                    {formatBRL(item.currPrice)}
+                  </p>
+                  <p className="text-[9.5px] font-semibold text-slate-600 dark:text-slate-400">
+                    B3 atual
+                  </p>
+                </div>
+              </div>
+
+              {/* PESO / PORCENTAGEM MANUAL NA CLASSE (SEMPRE DISPONÍVEL) */}
+              <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800">
+                <div>
+                  <p className="text-xs font-extrabold text-slate-900 dark:text-slate-200">Porcentagem / Peso na classe</p>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                    Defina um % fixo dentro de {item.classShort} ou deixe vazio para usar a nota manual
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={item.manualTargetPct ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? null : Math.max(0, Number(e.target.value));
+                      setAssets((prev) =>
+                        prev.map((a) => (a.id === item.id ? { ...a, manualTargetPct: val } : a))
+                      );
+                    }}
+                    placeholder="Nota"
+                    className="w-16 px-2 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-right font-black text-xs text-slate-950 dark:text-white"
+                  />
+                  <span className="text-xs font-extrabold text-slate-600 dark:text-slate-400">%</span>
+                </div>
+              </div>
+
+              {/* AÇÕES: AVALIAR 11 PERGUNTAS + PAUSAR/REMOVER */}
+              <div className="flex items-center gap-2 pt-1 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => openEvalModalFor(item)}
+                  className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-black transition active:scale-95 ${item.evalInfo.badgeClass}`}
+                >
+                  {item.evalInfo.answeredCount > 0
+                    ? `Nota: ${item.evalInfo.score >= 0 ? '+' : ''}${item.evalInfo.score} pts (${item.evalInfo.tier}) • Editar`
+                    : 'Responder 11 perguntas'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleToggleAssetInRebalance(item.id);
+                    setSelectedRebalanceAssetId(null);
+                    triggerToast(`${item.ticker} pausado em Onde Aportar?. Reative em Metas (%).`, 'info');
+                  }}
+                  title="Ocultar este ativo de Onde Aportar? sem apagar da carteira"
+                  className="py-2.5 px-3 rounded-xl bg-white/90 dark:bg-slate-800 border border-amber-300/80 dark:border-slate-700 text-slate-800 dark:text-slate-300 font-extrabold text-xs shrink-0 transition active:scale-95"
+                >
+                  Ocultar
+                </button>
+                {item.qty === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAsset(item.id, item.ticker)}
+                    title={`Remover ${item.ticker}`}
+                    className="py-2.5 px-3 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 font-extrabold text-xs flex items-center gap-1 shrink-0 transition active:scale-95"
+                  >
+                    <Icon name="Trash2" className="w-3.5 h-3.5" />
+                    <span>Remover</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL PARA CONFIGURAR CLASSES, ATIVOS E PORCENTAGENS EM ONDE APORTAR? */}
+      {showAllocationConfigModal && (
+        <div
+          onClick={() => setShowAllocationConfigModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  Configurar Metas e Ativos
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Escolha quais classes e ativos entram em Onde Aportar? e suas porcentagens
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllocationConfigModal(false)}
+                className="p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 text-slate-700 dark:text-slate-400 shrink-0"
+              >
+                <Icon name="X" className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* SEÇÃO 1: CLASSES E PORCENTAGENS ALVO */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  1. Classes e Porcentagens Alvo
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[11px] font-black ${Math.abs(rebalancePlan.activeBaseTargetSum - 100) < 0.2 ? 'text-[#007a24] dark:text-emerald-400' : 'text-[#FF8000] dark:text-amber-400'}`}>
+                    Soma: {rebalancePlan.activeBaseTargetSum.toFixed(0)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetClassTargets}
+                    className="text-[10px] font-bold text-[#285280] dark:text-sky-400 underline"
+                  >
+                    Padrão
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {rebalancePlan.classPlan.map((cls) => (
+                  <div
+                    key={cls.id}
+                    className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                      cls.isActive
+                        ? 'bg-white/90 dark:bg-slate-950/80 border-amber-300/75 dark:border-slate-800'
+                        : 'bg-white/45 dark:bg-slate-950/40 border-amber-200/50 dark:border-slate-800/50 opacity-65'
+                    }`}
+                  >
+                    <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={cls.isActive}
+                        onChange={() => handleToggleAllocationClass(cls.id)}
+                        className="w-4 h-4 accent-[#00A933] shrink-0"
+                      />
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: cls.color }} />
+                      <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                        {cls.id}
+                      </span>
+                    </label>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        disabled={!cls.isActive}
+                        value={cls.baseTargetPct}
+                        onChange={(e) => handleUpdateClassTargetPct(cls.id, e.target.value)}
+                        className="w-16 px-2 py-1 rounded-lg bg-[#FFF5CE] dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-right text-xs font-black text-slate-950 dark:text-white disabled:opacity-40"
+                      />
+                      <span className="text-xs font-extrabold text-slate-600 dark:text-slate-400">%</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {Math.abs(rebalancePlan.activeBaseTargetSum - 100) >= 0.2 && (
+                <p className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                  Dica: ajuste os valores para somar 100% (enquanto diferente, o app normaliza proporcionalmente entre as classes ativas).
+                </p>
+              )}
+            </div>
+
+            {/* SEÇÃO 2: ATIVOS NO PLANO E PORCENTAGENS INDIVIDUAIS */}
+            <div className="space-y-2 pt-2 border-t border-amber-300/60 dark:border-slate-800">
+              <div>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  2. Ativos e Porcentagens dentro da Classe ({assets.length})
+                </span>
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                  Marque quais ativos deseja aportar e defina a % desejada na classe (ou deixe vazio para usar a nota das 11 perguntas)
+                </p>
+              </div>
+
+              {assets.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-3">Nenhum ativo cadastrado.</p>
+              ) : (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                  {assets.map((a) => {
+                    const included = !a.excludeFromRebalance;
+                    const normCls = normalizeAllocationClass(a.assetClass);
+                    const clsMeta = ALLOCATION_CLASSES.find((c) => c.id === normCls);
+                    return (
+                      <div
+                        key={a.id}
+                        className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                          included
+                            ? 'bg-white/90 dark:bg-slate-950/80 border-amber-300/75 dark:border-slate-800'
+                            : 'bg-white/45 dark:bg-slate-950/40 border-amber-200/50 dark:border-slate-800/50 opacity-60'
+                        }`}
+                      >
+                        <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={included}
+                            onChange={() => handleToggleAssetInRebalance(a.id)}
+                            className="w-4 h-4 accent-[#00A933] shrink-0"
+                          />
+                          <span className="px-2 py-0.5 rounded-md bg-[#729FCF] text-slate-950 dark:bg-slate-800 dark:text-sky-300 font-black text-[11px] shrink-0">
+                            {a.ticker}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 truncate">
+                            {clsMeta?.short || normCls}
+                          </span>
+                        </label>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            disabled={!included}
+                            value={a.manualTargetPct ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value === '' ? null : Math.max(0, Number(e.target.value));
+                              setAssets((prev) =>
+                                prev.map((it) => (it.id === a.id ? { ...it, manualTargetPct: val } : it))
+                              );
+                            }}
+                            placeholder="Nota"
+                            className="w-16 px-2 py-1 rounded-lg bg-[#FFF5CE] dark:bg-slate-900 border border-amber-300 dark:border-slate-700 text-right text-xs font-black text-slate-950 dark:text-white disabled:opacity-40"
+                          />
+                          <span className="text-xs font-extrabold text-slate-600 dark:text-slate-400">%</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowAllocationConfigModal(false);
+                triggerToast('Configurações de metas e ativos salvas!');
+              }}
+              className="w-full py-3 rounded-2xl bg-[#81D41A] dark:bg-emerald-500 text-slate-950 font-black text-sm shadow-md sticky bottom-0"
+            >
+              Concluir
+            </button>
+          </div>
+        </div>
       )}
 
       {/* MODAL DE QUESTIONÁRIO FUNDAMENTALISTA (11 PERGUNTAS AÇÕES OU FIIs = -11 A +11) */}
@@ -4816,9 +5223,9 @@ function WealthAndBackupView(props) {
                 </button>
               </div>
 
-              {/* LEGENDA DE CLASSIFICAÇÃO + BOTÃO ATUALIZAR VIA B3 */}
+              {/* LEGENDA DE CLASSIFICAÇÃO (RESPOSTA 100% MANUAL) */}
               <div className="p-2.5 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950/80 border border-amber-300/80 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap text-[10px]">
-                <div className="flex items-center gap-1.5 font-extrabold">
+                <div className="flex items-center gap-1.5 font-extrabold flex-wrap">
                   <span className="px-2 py-0.5 rounded bg-[#FF0000] text-white">-11 a +1: Ruim</span>
                   <span className="px-2 py-0.5 rounded bg-[#729FCF] text-slate-950">+2 a +6: {isFiiAsset ? 'Bom' : 'Boa'}</span>
                   <span className="px-2 py-0.5 rounded bg-[#81D41A] text-slate-950">+7 a +11: Excelente</span>
@@ -4831,15 +5238,15 @@ function WealthAndBackupView(props) {
                     ?
                   </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={isPullingEvalB3}
-                  onClick={() => handleAutoFillCriteriaFromB3(evalModalAsset.ticker, setEvalAnswers, evalModalAsset.assetClass)}
-                  className="px-2.5 py-1 rounded-lg bg-[#729FCF]/40 dark:bg-sky-500/20 text-slate-950 dark:text-sky-300 font-extrabold flex items-center gap-1 disabled:opacity-60 transition"
-                >
-                  <Icon name="RefreshCw" className={`w-3 h-3 ${isPullingEvalB3 ? 'animate-spin' : ''}`} />
-                  <span>{isPullingEvalB3 ? 'Buscando...' : 'Puxar B3'}</span>
-                </button>
+                {Object.keys(evalAnswers || {}).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setEvalAnswers({})}
+                    className="px-2 py-1 rounded-lg bg-white/80 dark:bg-slate-800 border border-amber-300/70 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] transition active:scale-95"
+                  >
+                    Limpar
+                  </button>
+                )}
               </div>
 
               <form onSubmit={handleSaveAssetEvaluation} className="space-y-2.5">
@@ -4929,18 +5336,18 @@ function WealthAndBackupView(props) {
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-black text-slate-900 dark:text-white">
-                      Estudar {isRadarFii ? 'Novo FII' : 'Nova Ação'} B3 (Radar)
+                      Estudar Nova Ação
                     </h3>
                     {isRadarFii && (
                       <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#55308D] text-white dark:bg-violet-500/25 dark:text-violet-300">
-                        Modo FII
+                        FII
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
                     {isRadarFii
-                      ? '11 critérios específicos de Fundos Imobiliários (Vacância, P/VP, Gestão...)'
-                      : 'Avalie antes de comprar para entrar no rebalanceamento'}
+                      ? '11 critérios específicos de Fundos Imobiliários (resposta manual)'
+                      : 'Avalie manualmente as 11 perguntas antes de investir'}
                   </p>
                 </div>
                 <button
@@ -5015,12 +5422,12 @@ function WealthAndBackupView(props) {
                     ))}
                   </div>
                   <select
-                    value={radarClass}
+                    value={['Ações Nacionais', 'Ações Internacionais', 'Fundos Imobiliários'].includes(radarClass) ? radarClass : 'Ações Nacionais'}
                     onChange={(e) => setRadarClass(e.target.value)}
                     aria-label="Classe do Ativo"
                     className="px-2 py-1 rounded-lg bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-[10px] font-extrabold text-slate-800 dark:text-slate-200 shrink-0"
                   >
-                    {ASSET_CLASSES.map((cls) => (
+                    {['Ações Nacionais', 'Ações Internacionais', 'Fundos Imobiliários'].map((cls) => (
                       <option key={cls} value={cls}>{cls}</option>
                     ))}
                   </select>
@@ -5053,7 +5460,7 @@ function WealthAndBackupView(props) {
                               ? `Cache local recente (${formatB3CacheTimestamp(radarLookupInfo.cachedAt) || radarLookupInfo.source})`
                               : `Cotação ao vivo via ${radarLookupInfo.source}${radarLookupInfo.elapsedMs ? ` (${(radarLookupInfo.elapsedMs / 1000).toFixed(1).replace('.', ',')}s)` : ''}`
                             : radarLookupInfo.status === 'profile-only'
-                            ? `${radarLookupInfo.filledCount} critérios estruturais preenchidos (digite a cotação atual acima)`
+                            ? 'Digite a cotação atual acima e responda às 11 perguntas abaixo'
                             : 'Sem resposta da API pública agora — digite a cotação ou abra os indicadores abaixo'}
                         </p>
                       </div>
@@ -6271,6 +6678,19 @@ function WealthAndBackupView(props) {
           <span>Enviar Backup (Drive / WhatsApp / E-mail)</span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => {
+            setTextBackupTab('copy');
+            setPasteBackupInput('');
+            setShowTextBackupModal(true);
+          }}
+          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl bg-white/90 dark:bg-slate-800 hover:bg-amber-100/70 dark:hover:bg-slate-700 border border-amber-300/80 dark:border-slate-700 text-slate-900 dark:text-slate-200 text-xs font-extrabold transition active:scale-[0.98]"
+        >
+          <Icon name="Copy" className="w-4 h-4" />
+          <span>Copiar / Colar Backup em Texto (Alternativa 100%)</span>
+        </button>
+
         {canInstallPwa && (
           <button
             type="button"
@@ -6309,7 +6729,7 @@ function WealthAndBackupView(props) {
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => onExportCSV()}
+            onClick={() => onExportCSV({ preferShare: false })}
             className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl bg-[#81D41A] dark:bg-emerald-500/15 text-slate-950 dark:text-emerald-300 text-xs font-extrabold transition active:scale-95"
           >
             <Icon name="Download" className="w-4 h-4" />
@@ -6318,14 +6738,15 @@ function WealthAndBackupView(props) {
 
           <button
             type="button"
-            onClick={() => onExportJSON()}
+            onClick={() => onExportJSON({ preferShare: false })}
             className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl bg-[#729FCF] dark:bg-sky-500/15 text-slate-950 dark:text-sky-300 text-xs font-extrabold transition active:scale-95"
           >
             <Icon name="Download" className="w-4 h-4" />
-            <span>Backup JSON</span>
+            <span>Baixar JSON</span>
           </button>
 
           <button
+            type="button"
             onClick={onTriggerImport}
             className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl bg-[#FFF5CE] dark:bg-slate-800 border border-amber-300 dark:border-slate-700 text-slate-900 dark:text-slate-200 text-xs font-extrabold transition"
           >
@@ -6334,6 +6755,7 @@ function WealthAndBackupView(props) {
           </button>
 
           <button
+            type="button"
             onClick={onReset}
             className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-2xl bg-[#FFD7D7] dark:bg-rose-500/10 border border-rose-300 dark:border-rose-500/25 text-slate-950 dark:text-rose-300 text-xs font-extrabold transition active:scale-95"
           >
@@ -6344,6 +6766,130 @@ function WealthAndBackupView(props) {
       </section>
       </>
       )}
+
+      {/* MODAL DE BACKUP EM TEXTO (COPIAR / COLAR — FUNCIONA EM QUALQUER CELULAR OU APK) */}
+      {showTextBackupModal && (() => {
+        const liveJson = typeof onGetBackupJsonText === 'function' ? onGetBackupJsonText() : '';
+        return (
+          <div
+            onClick={() => setShowTextBackupModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg bg-[#FFFFD7] dark:bg-slate-900 border-t sm:border border-amber-300 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    Backup em Texto (JSON)
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Funciona em qualquer navegador, celular ou APK
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTextBackupModal(false)}
+                  className="p-2 rounded-xl bg-[#FFF5CE] dark:bg-slate-800 text-slate-700 dark:text-slate-400"
+                >
+                  <Icon name="X" className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#FFF5CE] dark:bg-slate-950 border border-amber-300/80 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setTextBackupTab('copy')}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                    textBackupTab === 'copy'
+                      ? 'bg-slate-900 text-white dark:bg-emerald-500 dark:text-slate-950'
+                      : 'text-slate-700 dark:text-slate-400'
+                  }`}
+                >
+                  Copiar Backup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTextBackupTab('paste')}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition ${
+                    textBackupTab === 'paste'
+                      ? 'bg-slate-900 text-white dark:bg-emerald-500 dark:text-slate-950'
+                      : 'text-slate-700 dark:text-slate-400'
+                  }`}
+                >
+                  Colar e Restaurar
+                </button>
+              </div>
+
+              {textBackupTab === 'copy' ? (
+                <div className="space-y-3">
+                  <p className="text-[11px] text-slate-700 dark:text-slate-300">
+                    Toque em <strong>Copiar Backup Completo</strong> e cole em uma nota privada, Google Docs ou mensagem para você mesmo no WhatsApp.
+                  </p>
+                  <textarea
+                    readOnly
+                    value={liveJson}
+                    onFocus={(e) => e.target.select()}
+                    rows={6}
+                    className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-[10px] font-mono text-slate-800 dark:text-slate-300"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyTextReliably(liveJson);
+                        if (ok) triggerToast('Backup JSON copiado! Cole onde quiser guardar.');
+                        else triggerToast('Selecione o texto acima e copie manualmente.', 'info');
+                      }}
+                      className="py-3 px-3 rounded-2xl bg-[#81D41A] dark:bg-emerald-500 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition"
+                    >
+                      <Icon name="Copy" className="w-4 h-4" />
+                      <span>Copiar Backup</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onExportJSON({ preferShare: false })}
+                      className="py-3 px-3 rounded-2xl bg-[#729FCF] dark:bg-sky-500/20 text-slate-950 dark:text-sky-300 font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+                    >
+                      <Icon name="Download" className="w-4 h-4" />
+                      <span>Baixar Arquivo</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-[11px] text-slate-700 dark:text-slate-300">
+                    Cole abaixo o texto completo do seu backup JSON e toque em <strong>Restaurar Backup</strong>.
+                  </p>
+                  <textarea
+                    value={pasteBackupInput}
+                    onChange={(e) => setPasteBackupInput(e.target.value)}
+                    placeholder='Cole aqui o texto começando com { "version": ... }'
+                    rows={6}
+                    className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-950 border border-amber-300 dark:border-slate-700 text-[10px] font-mono text-slate-900 dark:text-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof onImportJsonText === 'function') {
+                        const ok = onImportJsonText(pasteBackupInput, 'Texto colado');
+                        if (ok) {
+                          setShowTextBackupModal(false);
+                          setPasteBackupInput('');
+                        }
+                      }
+                    }}
+                    className="w-full py-3 rounded-2xl bg-[#FF8000] dark:bg-amber-500 text-white dark:text-slate-950 font-black text-xs shadow-md active:scale-95 transition"
+                  >
+                    Restaurar Backup Colado
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

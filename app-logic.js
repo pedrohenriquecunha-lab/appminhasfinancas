@@ -1081,114 +1081,237 @@ function useAppController() {
     });
   };
 
+  const buildBackupJsonString = () => {
+    const data = {
+      version: '1.8',
+      exportedAt: new Date().toISOString(),
+      transactions,
+      investments,
+      assets,
+      fixedIncomeTitles,
+      rfRates,
+      loans,
+      goals,
+      budgetTargets,
+      cardSettings,
+      cardFeeOverrides,
+      paidInvoices,
+      quickTemplates,
+      customYears: availableYears,
+      brapiToken: getSavedBrapiToken()
+    };
+    return JSON.stringify(data, null, 2);
+  };
+
   const handleExportJSON = async (options = {}) => {
-    const data = { version: '1.8', exportedAt: new Date().toISOString(), transactions, investments, assets, fixedIncomeTitles, rfRates, loans, goals, budgetTargets, cardSettings, cardFeeOverrides, paidInvoices, quickTemplates, customYears: availableYears, brapiToken: getSavedBrapiToken() };
-    const dateTag = new Date().toISOString().slice(0, 10);
-    const filename = `financas-backup-${dateTag}.json`;
-    const jsonContent = JSON.stringify(data, null, 2);
-    const preferNativeShare = Boolean(options?.preferShare) || isMobileOrWebView();
+    try {
+      const dateTag = new Date().toISOString().slice(0, 10);
+      const filename = `financas-backup-${dateTag}.json`;
+      const jsonContent = buildBackupJsonString();
+      const preferNativeShare = Boolean(options?.preferShare);
 
-    const res = await exportOrShareFile({
-      content: jsonContent,
-      filename,
-      mimeType: 'application/json',
-      title: `Backup Finanças ${dateTag}`,
-      text: 'Backup completo do app Finanças Pessoal (JSON).',
-      preferNativeShare
-    });
+      const res = await exportOrShareFile({
+        content: jsonContent,
+        filename,
+        mimeType: 'application/json',
+        title: `Backup Finanças ${dateTag}`,
+        text: 'Backup completo do app Finanças Pessoal (JSON).',
+        preferNativeShare
+      });
 
-    if (res.method === 'share') {
-      triggerToast('Backup JSON compartilhado!');
-    } else if (res.method === 'download') {
-      triggerToast(options?.preferShare ? 'Compartilhamento indisponível aqui — backup baixado!' : 'Backup JSON exportado!');
-    } else if (res.method === 'clipboard') {
-      triggerToast('Download bloqueado no aparelho — JSON copiado para a área de transferência!', 'info');
-    } else if (res.method === 'failed') {
-      triggerToast('Não foi possível exportar o arquivo JSON neste aparelho.', 'error');
+      if (res.method === 'share') {
+        triggerToast(res.sharedAsText ? 'Backup compartilhado como texto!' : 'Backup enviado com sucesso!');
+      } else if (res.method === 'download') {
+        triggerToast(options?.preferShare ? 'Backup baixado no aparelho (.json)!' : 'Backup JSON baixado!');
+      } else if (res.method === 'clipboard') {
+        triggerToast('Backup JSON copiado para a área de transferência! Cole no WhatsApp, Drive ou Notas.', 'info');
+      } else if (res.method === 'failed') {
+        triggerToast('Use o botão "Copiar / Colar Backup" abaixo para salvar neste aparelho.', 'error');
+      }
+    } catch (err) {
+      triggerToast('Erro ao gerar o Backup JSON. Tente "Copiar / Colar Backup".', 'error');
     }
   };
 
   const handleExportCSV = async (options = {}) => {
-    const header = ['Ano', 'Mês', 'Dia', 'Tipo', 'Pilar/Categoria', 'Descrição', 'Banco', 'Meio', 'Valor'];
-    const rows = transactions.map((t) => [
-      t.year ?? 2026,
-      MONTHS[t.month],
-      t.day ? String(t.day).padStart(2, '0') : '',
-      t.type === 'income' ? 'Receita' : 'Despesa',
-      t.category,
-      `"${t.description.replace(/"/g, '""')}"`,
-      normalizeAccount(t.account),
-      t.paymentMethod || inferPaymentMethod(t.description || ''),
-      t.amount.toFixed(2).replace('.', ',')
-    ]);
+    try {
+      const header = ['Ano', 'Mês', 'Dia', 'Tipo', 'Pilar/Categoria', 'Descrição', 'Banco', 'Meio', 'Valor'];
+      const rows = (transactions || []).map((t) => [
+        t.year ?? 2026,
+        MONTHS[t.month] || '',
+        t.day ? String(t.day).padStart(2, '0') : '',
+        t.type === 'income' ? 'Receita' : 'Despesa',
+        t.category || '',
+        `"${String(t.description || '').replace(/"/g, '""')}"`,
+        normalizeAccount(t.account),
+        t.paymentMethod || inferPaymentMethod(t.description || ''),
+        (Number(t.amount) || 0).toFixed(2).replace('.', ',')
+      ]);
 
-    const assetSection = [
-      '',
-      'CARTEIRA B3 & ATIVOS',
-      ['Ticker', 'Classe', 'Quantidade', 'Preço Médio (R$)', 'Cotação Atual (R$)', 'DY 12m (%)', 'Proventos Est./Ano (R$)', 'Total Investido (R$)', 'Posição Atual (R$)', 'Lucro Realizado Vendas (R$)'].join(';'),
-      ...assets.map((a) => {
-        const totalPaid = a.quantity * a.paidPrice;
-        const totalCurr = a.quantity * a.currentPrice;
-        const annualDiv = totalCurr * ((Number(a.dividendYield) || 0) / 100);
-        const realizedProfit = (a.sales || []).reduce((acc, s) => acc + (Number(s.realizedProfit) || 0), 0);
-        return [
-          a.ticker,
-          a.assetClass,
-          String(a.quantity).replace('.', ','),
-          a.paidPrice.toFixed(2).replace('.', ','),
-          a.currentPrice.toFixed(2).replace('.', ','),
-          (Number(a.dividendYield) || 0).toFixed(2).replace('.', ','),
-          annualDiv.toFixed(2).replace('.', ','),
-          totalPaid.toFixed(2).replace('.', ','),
-          totalCurr.toFixed(2).replace('.', ','),
-          realizedProfit.toFixed(2).replace('.', ',')
-        ].join(';');
-      })
-    ];
+      const assetSection = [
+        '',
+        'CARTEIRA B3 & ATIVOS',
+        ['Ticker', 'Classe', 'Quantidade', 'Preço Médio (R$)', 'Cotação Atual (R$)', 'DY 12m (%)', 'Proventos Est./Ano (R$)', 'Total Investido (R$)', 'Posição Atual (R$)', 'Lucro Realizado Vendas (R$)'].join(';'),
+        ...(assets || []).map((a) => {
+          const qty = Number(a.quantity) || 0;
+          const paid = Number(a.paidPrice) || 0;
+          const curr = Number(a.currentPrice) || 0;
+          const dy = Number(a.dividendYield) || 0;
+          const totalPaid = qty * paid;
+          const totalCurr = qty * curr;
+          const annualDiv = totalCurr * (dy / 100);
+          const realizedProfit = (a.sales || []).reduce((acc, s) => acc + (Number(s.realizedProfit) || 0), 0);
+          return [
+            a.ticker || '',
+            a.assetClass || '',
+            String(qty).replace('.', ','),
+            paid.toFixed(2).replace('.', ','),
+            curr.toFixed(2).replace('.', ','),
+            dy.toFixed(2).replace('.', ','),
+            annualDiv.toFixed(2).replace('.', ','),
+            totalPaid.toFixed(2).replace('.', ','),
+            totalCurr.toFixed(2).replace('.', ','),
+            realizedProfit.toFixed(2).replace('.', ',')
+          ].join(';');
+        })
+      ];
 
-    const rfSection = [
-      '',
-      'TESOURO DIRETO & RENDA FIXA',
-      ['Título', 'Categoria', 'Instituição', 'Taxa Contratada', 'Aplicação', 'Vencimento', 'Valor Aplicado (R$)', 'Valor Atual Est. (R$)', 'Valor Líquido Est. (R$)', 'Projeção Venc. (R$)'].join(';'),
-      ...fixedIncomeTitles.map((t) => {
-        const ev = evaluateFixedIncomeTitle(t, rfRates);
-        return [
-          `"${String(t.name || '').replace(/"/g, '""')}"`,
-          t.category,
-          t.institution || 'Outros',
-          formatFixedIncomeRate(t),
-          formatIsoDateBR(t.startDate),
-          formatIsoDateBR(t.maturityDate),
-          ev.invested.toFixed(2).replace('.', ','),
-          ev.currentValue.toFixed(2).replace('.', ','),
-          ev.netValue.toFixed(2).replace('.', ','),
-          ev.projectedMaturityGross.toFixed(2).replace('.', ',')
-        ].join(';');
-      })
-    ];
+      const rfSection = [
+        '',
+        'TESOURO DIRETO & RENDA FIXA',
+        ['Título', 'Categoria', 'Instituição', 'Taxa Contratada', 'Aplicação', 'Vencimento', 'Valor Aplicado (R$)', 'Valor Atual Est. (R$)', 'Valor Líquido Est. (R$)', 'Projeção Venc. (R$)'].join(';'),
+        ...(fixedIncomeTitles || []).map((t) => {
+          const ev = evaluateFixedIncomeTitle(t, rfRates);
+          return [
+            `"${String(t.name || '').replace(/"/g, '""')}"`,
+            t.category || '',
+            t.institution || 'Outros',
+            formatFixedIncomeRate(t),
+            formatIsoDateBR(t.startDate),
+            formatIsoDateBR(t.maturityDate),
+            (Number(ev.invested) || 0).toFixed(2).replace('.', ','),
+            (Number(ev.currentValue) || 0).toFixed(2).replace('.', ','),
+            (Number(ev.netValue) || 0).toFixed(2).replace('.', ','),
+            (Number(ev.projectedMaturityGross) || 0).toFixed(2).replace('.', ',')
+          ].join(';');
+        })
+      ];
 
-    const dateTag = new Date().toISOString().slice(0, 10);
-    const filename = `financas-libreoffice-${dateTag}.csv`;
-    const csvContent = '\uFEFF' + [header.join(';'), ...rows.map((r) => r.join(';')), ...assetSection, ...rfSection].join('\n');
-    const preferNativeShare = Boolean(options?.preferShare) || isMobileOrWebView();
+      const dateTag = new Date().toISOString().slice(0, 10);
+      const filename = `financas-libreoffice-${dateTag}.csv`;
+      const csvContent = '\uFEFF' + [header.join(';'), ...rows.map((r) => r.join(';')), ...assetSection, ...rfSection].join('\n');
+      const preferNativeShare = Boolean(options?.preferShare);
 
-    const res = await exportOrShareFile({
-      content: csvContent,
-      filename,
-      mimeType: 'text/csv;charset=utf-8;',
-      title: `Planilha Finanças ${dateTag} (CSV)`,
-      text: 'Exportação CSV compatível com LibreOffice / Excel.',
-      preferNativeShare
-    });
+      const res = await exportOrShareFile({
+        content: csvContent,
+        filename,
+        mimeType: 'text/csv;charset=utf-8;',
+        title: `Planilha Finanças ${dateTag} (CSV)`,
+        text: 'Exportação CSV compatível com LibreOffice / Excel.',
+        preferNativeShare
+      });
 
-    if (res.method === 'share') {
-      triggerToast('Planilha CSV compartilhada!');
-    } else if (res.method === 'download') {
-      triggerToast('CSV compatível com LibreOffice exportado!');
-    } else if (res.method === 'clipboard') {
-      triggerToast('Download bloqueado no aparelho — CSV copiado para a área de transferência!', 'info');
-    } else if (res.method === 'failed') {
-      triggerToast('Não foi possível exportar o arquivo CSV neste aparelho.', 'error');
+      if (res.method === 'share') {
+        triggerToast('Planilha CSV compartilhada!');
+      } else if (res.method === 'download') {
+        triggerToast('CSV compatível com LibreOffice exportado!');
+      } else if (res.method === 'clipboard') {
+        triggerToast('CSV copiado para a área de transferência!', 'info');
+      } else if (res.method === 'failed') {
+        triggerToast('Não foi possível exportar o arquivo CSV neste aparelho.', 'error');
+      }
+    } catch (err) {
+      triggerToast('Erro ao gerar o CSV.', 'error');
+    }
+  };
+
+  const handleImportJsonText = (rawText, fileName = 'backup.json') => {
+    try {
+      const cleaned = String(rawText || '').trim();
+      if (!cleaned) {
+        triggerToast('Cole ou selecione um backup JSON válido.', 'error');
+        return false;
+      }
+      const parsed = JSON.parse(cleaned);
+      if (Array.isArray(parsed.transactions)) {
+        const txCount = parsed.transactions.length;
+        const assetCount = Array.isArray(parsed.assets) ? parsed.assets.length : 0;
+        const rfCount = Array.isArray(parsed.fixedIncomeTitles) ? parsed.fixedIncomeTitles.length : 0;
+        const goalCount = Array.isArray(parsed.goals) ? parsed.goals.length : 0;
+        const loanCount = Array.isArray(parsed.loans) ? parsed.loans.length : 0;
+
+        const fmtDelta = (incoming, current) => {
+          const diff = incoming - current;
+          if (diff === 0) return 'igual ao atual';
+          return diff > 0 ? `+${diff} vs atual (${current})` : `${diff} vs atual (${current})`;
+        };
+
+        let backupDateLabel = 'Data não informada no arquivo';
+        let isOlderWarning = false;
+        if (parsed.exportedAt) {
+          const d = new Date(parsed.exportedAt);
+          if (!Number.isNaN(d.getTime())) {
+            const datePart = d.toLocaleDateString('pt-BR');
+            const timePart = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+            const ageMs = Date.now() - d.getTime();
+            const ageHours = Math.floor(ageMs / 3600000);
+            const ageDays = Math.floor(ageMs / 86400000);
+            let rel = '';
+            if (ageMs < 60000) rel = 'agora';
+            else if (ageHours < 1) rel = `há ${Math.max(1, Math.floor(ageMs / 60000))} min`;
+            else if (ageDays < 1) rel = `há ${ageHours}h`;
+            else rel = `há ${ageDays} dia(s)`;
+            backupDateLabel = `${datePart} às ${timePart} (${rel})`;
+            if (ageDays >= 1 || txCount < transactions.length) {
+              isOlderWarning = true;
+            }
+          }
+        }
+
+        const diffLines = [
+          `Origem: ${fileName}${parsed.version ? ` (v${parsed.version})` : ''}`,
+          `Data do backup: ${backupDateLabel}`,
+          `• Lançamentos: ${txCount} (${fmtDelta(txCount, transactions.length)})`,
+          `• Ativos B3: ${assetCount} (${fmtDelta(assetCount, assets.length)})`,
+          `• Títulos RF: ${rfCount} (${fmtDelta(rfCount, fixedIncomeTitles.length)})`,
+          `• Metas: ${goalCount} (${fmtDelta(goalCount, goals.length)}) • Acertos: ${loanCount}`
+        ].join('\n');
+
+        requestConfirm({
+          title: 'Restaurar backup JSON?',
+          message: isOlderWarning
+            ? 'Atenção: confira a data e a diferença abaixo — este backup pode ser mais antigo ou ter menos registros que os dados atuais do celular.'
+            : 'Todos os seus dados atuais no aplicativo serão substituídos pelos dados deste backup.',
+          detail: diffLines,
+          confirmLabel: 'Sim, restaurar backup',
+          tone: isOlderWarning ? 'danger' : 'warning',
+          onConfirm: () => {
+            setTransactions(parsed.transactions.map((t) => ({ ...t, year: t.year ?? 2026 })));
+            if (parsed.investments) setInvestments(parsed.investments);
+            if (Array.isArray(parsed.assets)) setAssets(parsed.assets);
+            if (Array.isArray(parsed.fixedIncomeTitles)) setFixedIncomeTitles(parsed.fixedIncomeTitles);
+            if (parsed.rfRates) setRfRates({ ...DEFAULT_RF_RATES, ...parsed.rfRates });
+            if (parsed.loans) setLoans(parsed.loans);
+            if (Array.isArray(parsed.goals)) setGoals(parsed.goals);
+            if (parsed.budgetTargets) setBudgetTargets(parsed.budgetTargets);
+            if (parsed.cardSettings) setCardSettings(parsed.cardSettings);
+            if (parsed.cardFeeOverrides) setCardFeeOverrides(parsed.cardFeeOverrides);
+            if (parsed.paidInvoices) setPaidInvoices(parsed.paidInvoices);
+            if (Array.isArray(parsed.quickTemplates)) setQuickTemplates(parsed.quickTemplates);
+            if (Array.isArray(parsed.customYears)) setCustomYears(parsed.customYears);
+            if (typeof parsed.brapiToken === 'string' && parsed.brapiToken.trim()) {
+              saveBrapiToken(parsed.brapiToken);
+            }
+            triggerToast('Backup restaurado com sucesso!');
+          }
+        });
+        return true;
+      }
+      triggerToast('Conteúdo JSON inválido para este aplicativo.', 'error');
+      return false;
+    } catch (err) {
+      triggerToast('Erro ao ler o backup JSON. Verifique se o texto está completo.', 'error');
+      return false;
     }
   };
 
@@ -1198,86 +1321,7 @@ function useAppController() {
     const fileName = file.name || 'backup.json';
     const reader = new FileReader();
     reader.onload = (ev) => {
-      try {
-        const parsed = JSON.parse(ev.target.result);
-        if (Array.isArray(parsed.transactions)) {
-          const txCount = parsed.transactions.length;
-          const assetCount = Array.isArray(parsed.assets) ? parsed.assets.length : 0;
-          const rfCount = Array.isArray(parsed.fixedIncomeTitles) ? parsed.fixedIncomeTitles.length : 0;
-          const goalCount = Array.isArray(parsed.goals) ? parsed.goals.length : 0;
-          const loanCount = Array.isArray(parsed.loans) ? parsed.loans.length : 0;
-
-          const fmtDelta = (incoming, current) => {
-            const diff = incoming - current;
-            if (diff === 0) return 'igual ao atual';
-            return diff > 0 ? `+${diff} vs atual (${current})` : `${diff} vs atual (${current})`;
-          };
-
-          let backupDateLabel = 'Data não informada no arquivo';
-          let isOlderWarning = false;
-          if (parsed.exportedAt) {
-            const d = new Date(parsed.exportedAt);
-            if (!Number.isNaN(d.getTime())) {
-              const datePart = d.toLocaleDateString('pt-BR');
-              const timePart = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-              const ageMs = Date.now() - d.getTime();
-              const ageHours = Math.floor(ageMs / 3600000);
-              const ageDays = Math.floor(ageMs / 86400000);
-              let rel = '';
-              if (ageMs < 60000) rel = 'agora';
-              else if (ageHours < 1) rel = `há ${Math.max(1, Math.floor(ageMs / 60000))} min`;
-              else if (ageDays < 1) rel = `há ${ageHours}h`;
-              else rel = `há ${ageDays} dia(s)`;
-              backupDateLabel = `${datePart} às ${timePart} (${rel})`;
-              if (ageDays >= 1 || txCount < transactions.length) {
-                isOlderWarning = true;
-              }
-            }
-          }
-
-          const diffLines = [
-            `Arquivo: ${fileName}${parsed.version ? ` (v${parsed.version})` : ''}`,
-            `Data do backup: ${backupDateLabel}`,
-            `• Lançamentos: ${txCount} (${fmtDelta(txCount, transactions.length)})`,
-            `• Ativos B3: ${assetCount} (${fmtDelta(assetCount, assets.length)})`,
-            `• Títulos RF: ${rfCount} (${fmtDelta(rfCount, fixedIncomeTitles.length)})`,
-            `• Metas: ${goalCount} (${fmtDelta(goalCount, goals.length)}) • Acertos: ${loanCount}`
-          ].join('\n');
-
-          requestConfirm({
-            title: 'Restaurar backup JSON?',
-            message: isOlderWarning
-              ? 'Atenção: confira a data e a diferença abaixo — este backup pode ser mais antigo ou ter menos registros que os dados atuais do celular.'
-              : 'Todos os seus dados atuais no aplicativo serão substituídos pelos dados deste arquivo.',
-            detail: diffLines,
-            confirmLabel: 'Sim, restaurar backup',
-            tone: isOlderWarning ? 'danger' : 'warning',
-            onConfirm: () => {
-              setTransactions(parsed.transactions.map((t) => ({ ...t, year: t.year ?? 2026 })));
-              if (parsed.investments) setInvestments(parsed.investments);
-              if (Array.isArray(parsed.assets)) setAssets(parsed.assets);
-              if (Array.isArray(parsed.fixedIncomeTitles)) setFixedIncomeTitles(parsed.fixedIncomeTitles);
-              if (parsed.rfRates) setRfRates({ ...DEFAULT_RF_RATES, ...parsed.rfRates });
-              if (parsed.loans) setLoans(parsed.loans);
-              if (Array.isArray(parsed.goals)) setGoals(parsed.goals);
-              if (parsed.budgetTargets) setBudgetTargets(parsed.budgetTargets);
-              if (parsed.cardSettings) setCardSettings(parsed.cardSettings);
-              if (parsed.cardFeeOverrides) setCardFeeOverrides(parsed.cardFeeOverrides);
-              if (parsed.paidInvoices) setPaidInvoices(parsed.paidInvoices);
-              if (Array.isArray(parsed.quickTemplates)) setQuickTemplates(parsed.quickTemplates);
-              if (Array.isArray(parsed.customYears)) setCustomYears(parsed.customYears);
-              if (typeof parsed.brapiToken === 'string' && parsed.brapiToken.trim()) {
-                saveBrapiToken(parsed.brapiToken);
-              }
-              triggerToast('Backup restaurado com sucesso!');
-            }
-          });
-        } else {
-          triggerToast('Arquivo JSON inválido.', 'error');
-        }
-      } catch (err) {
-        triggerToast('Erro ao ler arquivo de backup.', 'error');
-      }
+      handleImportJsonText(ev.target.result, fileName);
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -1381,7 +1425,7 @@ function useAppController() {
     swUpdateDismissed, setSwUpdateDismissed, isOnline, handleApplySwUpdate, handleInstallPwa, confirmDialog, setConfirmDialog, toast,
     setToast, fileInputRef, requestConfirm, triggerToast, availableYears, handleAddPrevYear, handleAddNextYear, handleRemoveYear,
     monthTransactions, monthSummary, filteredMonthTransactions, installmentSummary, annualData, multiYearSummary, handleSaveTransaction, handleDeleteTransaction,
-    handleCloneFixedCosts, handleExportJSON, handleExportCSV, handleImportJSON, handleSetCardFeeOverride, handleToggleInvoicePaid, handleConfirmInvoicePayment, handleResetToSpreadsheet
+    handleCloneFixedCosts, buildBackupJsonString, handleExportJSON, handleExportCSV, handleImportJsonText, handleImportJSON, handleSetCardFeeOverride, handleToggleInvoicePaid, handleConfirmInvoicePayment, handleResetToSpreadsheet
   };
 }
 
@@ -1426,6 +1470,7 @@ function useWealthController({
   const [buyDay, setBuyDay] = useState(() => new Date().getDate());
   const [expandedAssetId, setExpandedAssetId] = useState(null);
   const [selectedAssetModalId, setSelectedAssetModalId] = useState(null);
+  const [selectedRebalanceAssetId, setSelectedRebalanceAssetId] = useState(null);
 
   const [sellModalAsset, setSellModalAsset] = useState(null);
   const [sellQty, setSellQty] = useState('');
@@ -1560,6 +1605,7 @@ function useWealthController({
   const [assetViewFilter, setAssetViewFilter] = useState('custody'); // 'custody' | 'radar' | 'all'
   const [provExpanded, setProvExpanded] = useState(null); // null = auto (expande se houver pagamento próximo <= 7d)
   const [rfTitlesExpanded, setRfTitlesExpanded] = useState(false);
+  const [showAllocationConfigModal, setShowAllocationConfigModal] = useState(false);
 
   const disabledAllocationClasses = useMemo(() => {
     if (Array.isArray(investments?.disabledClasses)) {
@@ -1567,6 +1613,12 @@ function useWealthController({
     }
     return DEFAULT_DISABLED_ALLOC_CLASSES;
   }, [investments?.disabledClasses]);
+
+  const customClassTargets = useMemo(() => {
+    return investments?.classTargets && typeof investments.classTargets === 'object'
+      ? investments.classTargets
+      : {};
+  }, [investments?.classTargets]);
 
   const handleToggleAllocationClass = (classId) => {
     setInvestments((prev) => {
@@ -1578,13 +1630,41 @@ function useWealthController({
         // Garante que pelo menos 1 classe permaneça ativa
         const activeCount = ALLOCATION_CLASSES.filter((c) => !currentDisabled.includes(c.id)).length;
         if (activeCount <= 1) {
-          triggerToast('Mantenha pelo menos uma classe ativa no rebalanceamento.', 'info');
+          triggerToast('Mantenha pelo menos uma classe ativa em Onde Aportar?.', 'info');
           return prev;
         }
         return { ...prev, disabledClasses: [...currentDisabled, classId] };
       }
       return { ...prev, disabledClasses: currentDisabled.filter((id) => id !== classId) };
     });
+  };
+
+  const handleUpdateClassTargetPct = (classId, rawPct) => {
+    const val = rawPct === '' || rawPct === null || rawPct === undefined
+      ? 0
+      : Math.max(0, Math.min(100, Number(String(rawPct).replace(',', '.')) || 0));
+    setInvestments((prev) => ({
+      ...prev,
+      classTargets: {
+        ...(prev?.classTargets && typeof prev.classTargets === 'object' ? prev.classTargets : {}),
+        [classId]: Number(val.toFixed(1))
+      }
+    }));
+  };
+
+  const handleResetClassTargets = () => {
+    setInvestments((prev) => ({
+      ...prev,
+      classTargets: {},
+      disabledClasses: DEFAULT_DISABLED_ALLOC_CLASSES
+    }));
+    triggerToast('Metas padrão por classe restauradas!', 'info');
+  };
+
+  const handleToggleAssetInRebalance = (assetId) => {
+    setAssets((prev) =>
+      prev.map((a) => (a.id === assetId ? { ...a, excludeFromRebalance: !a.excludeFromRebalance } : a))
+    );
   };
 
   const consolidatedPortfolio = useMemo(
@@ -2462,20 +2542,17 @@ function useWealthController({
     setIsFetchingRadar(true);
     setRadarLookupInfo({ status: 'loading', ticker: clean });
 
-    // Preenche imediatamente classe e perfil estrutural se o ticker estiver na base B3 (resposta instantânea)
+    // Preenche classe se o ticker estiver na base B3 (restrito a Ações e FIIs)
+    const allowedStudyClasses = ['Ações Nacionais', 'Ações Internacionais', 'Fundos Imobiliários'];
     const quickProfile = B3_COMPANY_PROFILES[clean] || null;
-    const effectiveClass = quickProfile?.assetClass ? normalizeAllocationClass(quickProfile.assetClass) : radarClass;
-    if (quickProfile?.assetClass) {
-      setRadarClass(normalizeAllocationClass(quickProfile.assetClass));
+    const normQuickClass = quickProfile?.assetClass ? normalizeAllocationClass(quickProfile.assetClass) : null;
+    if (normQuickClass && allowedStudyClasses.includes(normQuickClass)) {
+      setRadarClass(normQuickClass);
     }
 
     try {
       const quote = await fetchB3QuoteData(clean, { mode: 'full', forceRefresh: false });
-      const { updates, filledLabels, profile } = buildAutoCriteriaFromQuote(quote, clean, effectiveClass);
-
-      if (filledLabels.length > 0) {
-        setRadarAnswers((prev) => ({ ...prev, ...updates }));
-      }
+      const profile = B3_COMPANY_PROFILES[clean] || null;
 
       if (quote) {
         if (quote.price > 0) {
@@ -2496,8 +2573,7 @@ function useWealthController({
           fromCache: Boolean(quote.fromCache),
           staleCache: Boolean(quote.staleCache),
           cachedAt: quote.cachedAt || null,
-          elapsedMs: quote.elapsedMs,
-          filledCount: filledLabels.length
+          elapsedMs: quote.elapsedMs
         };
         setRadarLookupInfo(infoPayload);
         const speedTxt = quote.staleCache
@@ -2506,7 +2582,7 @@ function useWealthController({
           ? ' (cache)'
           : (quote.elapsedMs ? ` (${(quote.elapsedMs / 1000).toFixed(1).replace('.', ',')}s)` : '');
         triggerToast(
-          `${clean}: ${formatBRL(quote.price)}${speedTxt} • ${filledLabels.length} critério(s) preenchido(s)!`
+          `${clean}: ${formatBRL(quote.price)}${speedTxt} — responda às 11 perguntas manualmente.`
         );
       } else if (profile) {
         setRadarLookupInfo({
@@ -2515,11 +2591,10 @@ function useWealthController({
           name: profile.name,
           sector: profile.sector,
           price: 0,
-          source: 'Base B3 local',
-          filledCount: filledLabels.length
+          source: 'Base B3 local'
         });
         triggerToast(
-          `${profile.name}: ${filledLabels.length} critérios estruturais preenchidos! Informe a cotação ou abra o link abaixo.`,
+          `${profile.name}: informe a cotação atual e responda às 11 perguntas manualmente.`,
           'info'
         );
       } else {
@@ -2529,13 +2604,12 @@ function useWealthController({
           name: clean,
           sector: '',
           price: 0,
-          source: '',
-          filledCount: 0
+          source: ''
         });
-        triggerToast(`API online indisponível para ${clean} agora. Use os atalhos Fundamentus/Investidor10 abaixo ou configure um token grátis Brapi.`, 'error');
+        triggerToast(`API online indisponível para ${clean} agora. Informe a cotação e responda às perguntas manualmente.`, 'error');
       }
     } catch (e) {
-      setRadarLookupInfo({ status: 'offline', ticker: clean, name: clean, price: 0, filledCount: 0 });
+      setRadarLookupInfo({ status: 'offline', ticker: clean, name: clean, price: 0 });
       triggerToast('Falha de rede ao consultar B3.', 'error');
     } finally {
       setIsFetchingRadar(false);
@@ -2597,17 +2671,25 @@ function useWealthController({
 
     const totalCurrentVal = ALLOCATION_CLASSES.reduce((acc, c) => acc + (classCurrentMap[c.id] || 0), 0);
     const disabledSet = new Set(disabledAllocationClasses || []);
+    const getConfiguredClassBasePct = (cls) => {
+      if (customClassTargets && Object.prototype.hasOwnProperty.call(customClassTargets, cls.id)) {
+        const v = Number(customClassTargets[cls.id]);
+        return Number.isFinite(v) && v >= 0 ? v : 0;
+      }
+      return cls.targetPct;
+    };
     const activeClassesMeta = ALLOCATION_CLASSES.filter((c) => !disabledSet.has(c.id));
-    const activeBaseTargetSum = activeClassesMeta.reduce((acc, c) => acc + c.targetPct, 0);
+    const activeBaseTargetSum = activeClassesMeta.reduce((acc, c) => acc + getConfiguredClassBasePct(c), 0);
     const activeCurrentVal = activeClassesMeta.reduce((acc, c) => acc + (classCurrentMap[c.id] || 0), 0);
     const totalProjectedVal = activeCurrentVal + budget;
 
-    // Passo 1: redistribui 100% proporcionalmente entre as classes ATIVAS (sem peso fantasma)
+    // Passo 1: redistribui 100% proporcionalmente entre as classes ATIVAS conforme metas configuradas
     const rawClasses = ALLOCATION_CLASSES.map((cls) => {
       const isActive = !disabledSet.has(cls.id);
+      const configuredBasePct = getConfiguredClassBasePct(cls);
       const effectiveTargetPct =
         isActive && activeBaseTargetSum > 0
-          ? (cls.targetPct / activeBaseTargetSum) * 100
+          ? (configuredBasePct / activeBaseTargetSum) * 100
           : 0;
       const currentValue = classCurrentMap[cls.id] || 0;
       const currentPct = activeCurrentVal > 0 && isActive
@@ -2621,7 +2703,7 @@ function useWealthController({
       return {
         ...cls,
         isActive,
-        baseTargetPct: cls.targetPct,
+        baseTargetPct: configuredBasePct,
         targetPct: effectiveTargetPct,
         currentValue,
         currentPct,
@@ -2648,33 +2730,32 @@ function useWealthController({
       };
     });
 
-    // Passo 2: dentro de cada classe ATIVA com ativos cadastrados, distribui o orçamento daquela classe entre os ativos (Nota -11 a +11 ou % Manual)
+    // Passo 2: dentro de cada classe ATIVA com ativos incluídos, usa % manual definido pelo usuário ou nota manual das 11 perguntas
     const allocations = [];
     let totalAllocatedInShares = 0;
     let totalAllocatedInDirectClasses = 0;
 
     classPlan.forEach((cls) => {
       if (!cls.isActive) return;
-      const list = cls.classAssets;
+      const list = cls.classAssets.filter((a) => !a.excludeFromRebalance);
       if (list.length === 0) {
         totalAllocatedInDirectClasses += cls.suggestedBudget;
         return;
       }
 
-      const sumClassWeights = list.reduce(
-        (acc, a) => acc + (rebalanceMode === 'manual' ? a.manualWeight : a.autoWeight),
-        0
-      );
+      const sumManualWeights = list.reduce((acc, a) => acc + a.manualWeight, 0);
+      const useManualClassWeights = sumManualWeights > 0;
+      const sumScoreWeights = list.reduce((acc, a) => acc + a.autoWeight, 0);
 
-      // Se nenhum ativo da classe foi avaliado ainda (em modo auto), usa peso igual entre os ativos da classe que não têm nota negativa (< 2)
+      // Se nenhum ativo da classe tem % manual nem nota >= 2 ainda, divide igualmente entre ativos sem nota negativa
       const fallbackEqualEligible =
-        rebalanceMode === 'auto' && sumClassWeights === 0
+        !useManualClassWeights && sumScoreWeights === 0
           ? list.filter((a) => a.evalInfo.answeredCount === 0)
           : [];
 
       const effectiveWeightOf = (a) => {
-        if (rebalanceMode === 'manual') return a.manualWeight;
-        if (sumClassWeights > 0) return a.autoWeight;
+        if (useManualClassWeights) return a.manualWeight;
+        if (sumScoreWeights > 0) return a.autoWeight;
         return fallbackEqualEligible.some((f) => f.id === a.id) ? 1 : 0;
       };
 
@@ -2760,6 +2841,7 @@ function useWealthController({
       activeCurrentVal,
       totalProjectedVal,
       activeClassesCount: activeClassesMeta.length,
+      activeBaseTargetSum,
       classPlan,
       allocations,
       totalAllocated,
@@ -2767,7 +2849,7 @@ function useWealthController({
       totalAllocatedInDirectClasses,
       remainingCash
     };
-  }, [assets, evaluatedRfTitles, effectiveFixedIncome, rebalanceBudget, rebalanceMode, disabledAllocationClasses]);
+  }, [assets, evaluatedRfTitles, effectiveFixedIncome, rebalanceBudget, disabledAllocationClasses, customClassTargets]);
 
   const handleSaveInvestments = (e) => {
     e.preventDefault();
@@ -3150,6 +3232,7 @@ function useWealthController({
       onConfirm: () => {
         setAssets((prev) => prev.filter((a) => a.id !== id));
         setSelectedAssetModalId((curr) => (curr === id ? null : curr));
+        setSelectedRebalanceAssetId((curr) => (curr === id ? null : curr));
         triggerToast(`Ativo ${ticker} removido.`, 'info');
       }
     });
@@ -3278,7 +3361,7 @@ function useWealthController({
     brapiTokenInput, setBrapiTokenInput, hasBrapiToken, isTestingB3Api, b3TestResult, setB3TestResult, b3OfflineReport, setB3OfflineReport,
     showBuyModal, setShowBuyModal, buyTicker, setBuyTicker, buyClass, setBuyClass, buyQty, setBuyQty,
     buyPrice, setBuyPrice, buyDY, setBuyDY, buyAlsoExpense, setBuyAlsoExpense, buyAccount, setBuyAccount,
-    buyMonth, setBuyMonth, buyYear, buyDay, setBuyDay, selectedAssetModalId, setSelectedAssetModalId, sellModalAsset,
+    buyMonth, setBuyMonth, buyYear, buyDay, setBuyDay, selectedAssetModalId, setSelectedAssetModalId, selectedRebalanceAssetId, setSelectedRebalanceAssetId, sellModalAsset,
     setSellModalAsset, sellQty, setSellQty, sellPrice, setSellPrice, sellDate, setSellDate, sellAlsoIncome,
     setSellAlsoIncome, sellAccount, setSellAccount, sellCategory, setSellCategory, sellMonth, setSellMonth, sellYear,
     sellDay, setSellDay, evalModalAsset, setEvalModalAsset, evalAnswers, setEvalAnswers, evalLastUpdated, isPullingEvalB3,
@@ -3297,7 +3380,7 @@ function useWealthController({
     setRfIndexer, rfRateValue, setRfRateValue, rfInvested, setRfInvested, rfManualCurr, setRfManualCurr, rfStartDate,
     setRfStartDate, rfMaturityDate, setRfMaturityDate, rfTaxExempt, setRfTaxExempt, editingMilestones, setEditingMilestones, newMilestoneInput,
     setNewMilestoneInput, wealthSubTab, setWealthSubTab, assetViewFilter, setAssetViewFilter, provExpanded, setProvExpanded, rfTitlesExpanded,
-    setRfTitlesExpanded, handleToggleAllocationClass, syncB3Auto, syncRFAuto, effectiveVariableIncome, effectiveFixedIncome, b3VariableTotal, b3FixedTotal,
+    setRfTitlesExpanded, showAllocationConfigModal, setShowAllocationConfigModal, customClassTargets, handleToggleAllocationClass, handleUpdateClassTargetPct, handleResetClassTargets, handleToggleAssetInRebalance, syncB3Auto, syncRFAuto, effectiveVariableIncome, effectiveFixedIncome, b3VariableTotal, b3FixedTotal,
     rfTitlesCurrentTotal, rfTitlesNetTotal, rfTitlesInvestedTotal, rfTitlesMonthlyYield, totalInvestedAportes, totalCurrentPortfolio, portfolioGain, wealthMilestoneStats,
     handleAddWealthMilestone, handleRemoveWealthMilestone, handleResetWealthMilestones, evaluatedRfTitles, assetsSummary, goalsSummary, loanStats, wealthEvolutionSeries,
     openDividendModal, handleConfirmDividendIncome, openProvisionModalFor, handleProvPerShareChange, handleSaveProvisionedDividend, handleDeleteProvisionedDividend, handleReceiveProvisionedDividend, handleSyncProvisionedDividends,

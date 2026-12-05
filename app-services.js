@@ -11,18 +11,56 @@ function isMobileOrWebView() {
   }
 }
 
+async function copyTextReliably(text) {
+  const value = String(text || '');
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return Boolean(ok);
+  } catch (e) {
+    return false;
+  }
+}
+
 async function exportOrShareFile({ content, filename, mimeType, title, text, preferNativeShare = false }) {
   const tryNativeShare = async () => {
     if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
       return { ok: false, cancelled: false };
     }
     const cleanMime = String(mimeType || 'application/octet-stream').split(';')[0].trim();
-    const candidateTypes = cleanMime === 'text/plain' ? ['text/plain'] : [cleanMime, 'text/plain'];
+    const isJson = /\.json$/i.test(filename) || cleanMime === 'application/json';
+    // Chrome Android bloqueia extensão .json no Web Share API, mas aceita .txt (text/plain) em Drive/WhatsApp/E-mail
+    const candidates = isJson
+      ? [
+          { name: filename.replace(/\.json$/i, '.txt'), type: 'text/plain' },
+          { name: filename, type: 'text/plain' },
+          { name: filename, type: cleanMime }
+        ]
+      : [
+          { name: filename, type: cleanMime },
+          { name: filename.endsWith('.txt') ? filename : `${filename}.txt`, type: 'text/plain' }
+        ];
 
-    for (const t of candidateTypes) {
+    for (const cand of candidates) {
       let file = null;
       try {
-        file = new File([content], filename, { type: t });
+        file = new File([content], cand.name, { type: cand.type });
       } catch (e) {
         file = null;
       }
@@ -41,15 +79,29 @@ async function exportOrShareFile({ content, filename, mimeType, title, text, pre
       try {
         await navigator.share({
           files: [file],
-          title: title || filename,
+          title: title || cand.name,
           text: text || ''
         });
-        return { ok: true, cancelled: false };
+        return { ok: true, cancelled: false, sharedName: cand.name };
       } catch (err) {
         if (err && (err.name === 'AbortError' || err.name === 'CancelError')) {
           return { ok: false, cancelled: true };
         }
-        // Se falhou por tipo MIME ou restrição do WebView, tenta próximo candidato ou cai no fallback
+      }
+    }
+
+    // Fallback: compartilhar como texto puro caso o aparelho permita share mas não arquivos
+    if (typeof content === 'string' && content.length <= 200000) {
+      try {
+        await navigator.share({
+          title: title || filename,
+          text: content
+        });
+        return { ok: true, cancelled: false, sharedAsText: true };
+      } catch (err) {
+        if (err && (err.name === 'AbortError' || err.name === 'CancelError')) {
+          return { ok: false, cancelled: true };
+        }
       }
     }
     return { ok: false, cancelled: false };
@@ -66,10 +118,12 @@ async function exportOrShareFile({ content, filename, mimeType, title, text, pre
       a.style.display = 'none';
       document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
+      setTimeout(() => {
+        try { document.body.removeChild(a); } catch (e) {}
+      }, 200);
       setTimeout(() => {
         try { URL.revokeObjectURL(url); } catch (e) {}
-      }, 1500);
+      }, 30000);
       return true;
     } catch (e) {
       return false;
@@ -78,23 +132,19 @@ async function exportOrShareFile({ content, filename, mimeType, title, text, pre
 
   if (preferNativeShare) {
     const shared = await tryNativeShare();
-    if (shared.ok) return { method: 'share' };
+    if (shared.ok) return { method: 'share', sharedAsText: Boolean(shared.sharedAsText) };
     if (shared.cancelled) return { method: 'cancelled' };
     if (tryAnchorDownload()) return { method: 'download' };
   } else {
     if (tryAnchorDownload()) return { method: 'download' };
     const shared = await tryNativeShare();
-    if (shared.ok) return { method: 'share' };
+    if (shared.ok) return { method: 'share', sharedAsText: Boolean(shared.sharedAsText) };
     if (shared.cancelled) return { method: 'cancelled' };
   }
 
-  // Último recurso para WebViews sem download nem Web Share API
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(content);
-      return { method: 'clipboard' };
-    }
-  } catch (e) {}
+  if (await copyTextReliably(content)) {
+    return { method: 'clipboard' };
+  }
 
   return { method: 'failed' };
 }
